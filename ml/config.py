@@ -1,0 +1,49 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_RAW = ROOT / "ml" / "data" / "raw"
+DATA_PROCESSED = ROOT / "ml" / "data" / "processed"
+ARTIFACTS = ROOT / "ml" / "artifacts"
+
+DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
+ARTIFACTS.mkdir(parents=True, exist_ok=True)
+
+RANDOM_SEED = 42
+
+ECOM_FILE = DATA_RAW / "E-Commerce Order Fulfillment Dataset (50K Records).csv"
+LOGISTICS_FILE = DATA_RAW / "Delivery_Logistics.csv"
+XY_FILE = DATA_RAW / "XY.xlsx"
+TW_FILE = DATA_RAW / "TW.xlsx"
+
+BASE_ORDERS_FILE = DATA_PROCESSED / "base_orders.parquet"
+VRP_TEMPLATE_FILE = DATA_PROCESSED / "vrp_templates.parquet"
+OPERATIONAL_REFERENCE_FILE = DATA_PROCESSED / "operational_reference.parquet"
+CANDIDATE_SLOTS_FILE = DATA_PROCESSED / "candidate_slots.parquet"
+FINAL_DATASET_FILE = DATA_PROCESSED / "delivery_slot_choice_events.parquet"
+GENERATION_METADATA_FILE = DATA_PROCESSED / "generation_metadata.json"
+
+N_CANDIDATE_SLOTS = 3
+SLOT_START_HOUR = 8
+SLOT_DURATIONS = [2, 4]
+
+PEAK_START_HOUR = 18
+PEAK_END_HOUR = 22
+
+MIN_LEAD_TIME_HOURS = 4
+MAX_LEAD_TIME_HOURS = 72
+
+BASE_PRICE_FLOOR_MULTIPLIER = 0.5
+BASE_PRICE_CEILING_MULTIPLIER = 2.5
+
+PEAK_SURCHARGE = 25.0
+OFF_PEAK_DISCOUNT = 10.0
+WEATHER_SURCHARGE = 12.0
+
+PRICE_SENSITIVITY = 0.035
+LEAD_TIME_SENSITIVITY = 0.012
+PEAK_PREFERENCE = 0.45
+FAILURE_RISK_SENSITIVITY = 1.20
+UTILITY_NOISE_SCALE = 0.35
+
+VALIDATION_FRACTION = 0.15
+TEST_FRACTION = 0.15
