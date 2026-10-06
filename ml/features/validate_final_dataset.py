@@ -100,6 +100,12 @@ def validate_final_dataset() -> dict:
     if (df["slot_price"] <= 0).any():
         errors.append("Non-positive slot price found.")
 
+    if df["carrier"].isna().any():
+        errors.append("Missing carrier values found.")
+
+    if df["vehicle_type"].isna().any():
+        errors.append("Missing vehicle_type values found.")
+
     if (
         (df["slot_utilization_before_booking"] < 0)
         | (df["slot_utilization_before_booking"] > 1)

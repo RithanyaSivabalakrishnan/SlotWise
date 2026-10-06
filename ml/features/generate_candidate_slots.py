@@ -85,21 +85,59 @@ def generate_candidate_slots() -> pd.DataFrame:
     )
     orders["package_weight_kg"] = orders["package_weight_kg"].clip(0.1, 30.0)
 
-    # Sample carrier and vehicle from the logistics reference distribution.
-    carrier_choices = (
-        reference["delivery_mode"].dropna().unique().tolist()
+    # Sample carrier and vehicle from the logistics reference distributions.
+    carrier_dist_file = OPERATIONAL_REFERENCE_FILE.with_suffix(".carrier_dist.parquet")
+    vehicle_dist_file = OPERATIONAL_REFERENCE_FILE.with_suffix(".vehicle_dist.parquet")
+
+    if not carrier_dist_file.exists() or not vehicle_dist_file.exists():
+        raise FileNotFoundError(
+            "Auxiliary carrier or vehicle distribution files not found. "
+            "Run build_operational_reference.py first."
+        )
+
+    carrier_dist = pd.read_parquet(carrier_dist_file)
+    vehicle_dist = pd.read_parquet(vehicle_dist_file)
+
+    # Aggregate to one row per carrier, then build probabilities.
+    carrier_agg = (
+        carrier_dist
+        .groupby("delivery_partner", dropna=True)["carrier_smoothed_weight"]
+        .sum()
+        .reset_index()
     )
-    carrier_probs = np.ones(len(carrier_choices)) / len(carrier_choices)
+    carrier_agg.columns = ["carrier", "weight"]
+    carrier_agg = carrier_agg.dropna(subset=["carrier"])
+
+    if carrier_agg.empty:
+        raise ValueError("Carrier distribution is empty after aggregation.")
+
+    carrier_choices = carrier_agg["carrier"].tolist()
+    carrier_weights = carrier_agg["weight"].astype(float).values
+    carrier_probs = carrier_weights / carrier_weights.sum()
+
     orders["carrier"] = rng.choice(
         carrier_choices,
         size=len(orders),
         p=carrier_probs,
     )
 
-    vehicle_choices = (
-        reference["vehicle_type"].dropna().unique().tolist()
+    # Same for vehicles.
+    vehicle_agg = (
+        vehicle_dist
+        .groupby("vehicle_type", dropna=True)["vehicle_smoothed_weight"]
+        .sum()
+        .reset_index()
     )
-    vehicle_probs = np.ones(len(vehicle_choices)) / len(vehicle_choices)
+    vehicle_agg.columns = ["vehicle_type", "weight"]
+    vehicle_agg = vehicle_agg.dropna(subset=["vehicle_type"])
+
+    if vehicle_agg.empty:
+        raise ValueError("Vehicle distribution is empty after aggregation.")
+
+    vehicle_choices = vehicle_agg["vehicle_type"].tolist()
+    vehicle_weights = vehicle_agg["weight"].astype(float).values
+    vehicle_probs = vehicle_weights / vehicle_weights.sum()
+
     orders["vehicle_type"] = rng.choice(
         vehicle_choices,
         size=len(orders),
