@@ -130,19 +130,27 @@ def generate_prices_and_labels() -> pd.DataFrame:
     # 5. Select exactly one slot per order.
     df["slot_selected"] = 0
 
-    selected_indices = (
-        df.groupby("order_id", group_keys=False)
-        .apply(
-            lambda g: g.sample(
-                n=1,
-                weights="selection_probability_latent",
-                random_state=RANDOM_SEED,
-            ).index
+    def select_one_per_order(g):
+        return g.sample(
+            n=1,
+            weights="selection_probability_latent",
+            random_state=RANDOM_SEED,
         )
+
+    selected = (
+        df.groupby("order_id", group_keys=False)
+        .apply(select_one_per_order, include_groups=False)
     )
 
-    df.loc[selected_indices, "slot_selected"] = 1
+    # selected has a MultiIndex (order_id, original_row_index).
+    # We only need the row labels.
+    if isinstance(selected.index, pd.MultiIndex):
+        selected_indices = selected.index.get_level_values(-1).tolist()
+    else:
+        selected_indices = selected.index.tolist()
 
+    df.loc[selected_indices, "slot_selected"] = 1
+    
     # 6. Post-selection fields for business simulation.
     df["selected_slot_rank"] = (
         df.groupby("order_id")["slot_selected"].cumsum()
