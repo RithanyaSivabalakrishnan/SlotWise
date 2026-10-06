@@ -61,46 +61,36 @@ def validate_final_dataset() -> dict:
     if leakage_present:
         errors.append(f"Leakage columns present: {sorted(leakage_present)}")
 
-    # One row per candidate slot.
     if df.duplicated(["event_id"]).any():
         errors.append("Duplicate event_id values found.")
 
-    # Exactly N candidates per order.
     candidate_counts = df.groupby("order_id").size()
     if not (candidate_counts == N_CANDIDATE_SLOTS).all():
         errors.append(
-            "Some orders do not have exactly "
-            f"{N_CANDIDATE_SLOTS} candidate slots."
+            f"Some orders do not have exactly {N_CANDIDATE_SLOTS} candidate slots."
         )
 
-    # Exactly one selected slot per order.
     selected_counts = df.groupby("order_id")["slot_selected"].sum()
     if not (selected_counts == 1).all():
         errors.append("Some orders do not have exactly one selected slot.")
 
-    # Positive class rate.
     expected_positive_rate = 1 / N_CANDIDATE_SLOTS
     actual_positive_rate = df["slot_selected"].mean()
     if abs(actual_positive_rate - expected_positive_rate) > 0.01:
-        errors.append(
-            f"Unexpected positive rate: {actual_positive_rate:.4f}"
-        )
+        errors.append(f"Unexpected positive rate: {actual_positive_rate:.4f}")
 
-    # Slot validity.
     if (df["slot_end_hour"] <= df["slot_start_hour"]).any():
         errors.append("Invalid slot window found.")
 
     if not df["slot_duration_hours"].isin([2, 4]).all():
         errors.append("Invalid slot duration found.")
 
-    # Lead time validity.
     if (
         (df["lead_time_hours"] < MIN_LEAD_TIME_HOURS)
         | (df["lead_time_hours"] > MAX_LEAD_TIME_HOURS)
     ).any():
         errors.append("Lead time outside allowed range.")
 
-    # Numeric validity.
     if (df["distance_km"] < 0).any():
         errors.append("Negative distance found.")
 
@@ -116,31 +106,28 @@ def validate_final_dataset() -> dict:
     ).any():
         errors.append("Utilization outside [0, 1].")
 
-    # Split integrity.
     valid_splits = {"train", "validation", "test"}
     if not set(df["split"].unique()).issubset(valid_splits):
         errors.append("Invalid split labels found.")
 
     split_order = df.groupby("split")["order_date"].agg(["min", "max"])
-    if (
-        split_order.loc["train", "max"]
-        >= split_order.loc["validation", "min"]
-    ).any():
+
+    train_max = split_order.loc["train", "max"]
+    validation_min = split_order.loc["validation", "min"]
+    validation_max = split_order.loc["validation", "max"]
+    test_min = split_order.loc["test", "min"]
+
+    if train_max >= validation_min:
         errors.append("Train and validation date ranges overlap.")
 
-    if (
-        split_order.loc["validation", "max"]
-        >= split_order.loc["test", "min"]
-    ).any():
+    if validation_max >= test_min:
         errors.append("Validation and test date ranges overlap.")
 
-    # Behavioral sanity checks.
     peak_price = df.loc[df["is_peak_slot"] == 1, "slot_price"].mean()
     off_peak_price = df.loc[df["is_peak_slot"] == 0, "slot_price"].mean()
     if peak_price <= off_peak_price:
         errors.append("Peak slots are not more expensive on average.")
 
-    # Save validation report.
     report = {
         "status": "PASS" if not errors else "FAIL",
         "rows": int(len(df)),
