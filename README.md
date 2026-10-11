@@ -405,7 +405,9 @@ Response:
 
 ```json
 {
-  "status": "ok"
+  "status": "ok",
+  "service": "SlotWise Dynamic Pricing API",
+  "version": "1.0.0"
 }
 ```
 
@@ -414,6 +416,8 @@ Response:
 ```http
 GET /v1/model-info
 ```
+
+Response includes `model_version`, feature count, feature list, held-out test metrics (`pr_auc`, `roc_auc`, `brier_score`), and synthetic data disclaimer.
 
 ### Slot Selection Prediction
 
@@ -425,14 +429,33 @@ Example request:
 
 ```json
 {
-  "lead_time_hours": 24.0,
+  "lead_time_hours": 32.0,
   "slot_start_hour": 18,
-  "is_peak_slot": true,
-  "slot_price": 129.0,
-  "order_value": 250.0,
-  "shipping_cost": 45.0,
-  "distance_km": 8.4,
-  "postal_code": "60329"
+  "slot_end_hour": 20,
+  "slot_duration_hours": 2,
+  "is_peak_slot": 1,
+  "is_weekend_slot": 0,
+  "customer_region": "East",
+  "product_category": "Grocery",
+  "shipping_mode": "Express",
+  "base_shipping_cost": 248.0,
+  "order_weekday": 5,
+  "order_month": 1,
+  "is_weekend_order": 1,
+  "distance_km": 10.6,
+  "weather_condition": "Hot",
+  "package_weight_kg": 1.83,
+  "carrier": "blue dart",
+  "vehicle_type": "bike",
+  "regional_slot_demand_7d": 1.0,
+  "slot_capacity": 115,
+  "slot_utilization_before_booking": 0.385,
+  "base_slot_price": 274.48,
+  "peak_surcharge": 0.0,
+  "weather_surcharge": 0.0,
+  "slot_price": 264.48,
+  "price_per_km": 24.951,
+  "price_vs_region_slot_median": 134.45
 }
 ```
 
@@ -440,8 +463,9 @@ Example response:
 
 ```json
 {
-  "p_booked": 0.62,
-  "model_version": "xgb-v1.0.0"
+  "p_booked": 0.2632,
+  "model_version": "xgb-v1.0.0",
+  "disclaimer": "Estimated selection probability based on semi-synthetic choice model for decision support."
 }
 ```
 
@@ -451,41 +475,104 @@ Example response:
 POST /v1/recommend-price
 ```
 
-The endpoint returns:
+Example request:
 
-- Predicted booking probability at the current price
-- Recommended slot price
-- Model version
-
-Interactive API documentation is available at:
-
-```text
-/docs
+```json
+{
+  "slot": {
+    "lead_time_hours": 32.0,
+    "slot_start_hour": 18,
+    "slot_end_hour": 20,
+    "slot_duration_hours": 2,
+    "is_peak_slot": 1,
+    "is_weekend_slot": 0,
+    "customer_region": "East",
+    "product_category": "Grocery",
+    "shipping_mode": "Express",
+    "base_shipping_cost": 248.0,
+    "order_weekday": 5,
+    "order_month": 1,
+    "is_weekend_order": 1,
+    "distance_km": 10.6,
+    "weather_condition": "Hot",
+    "package_weight_kg": 1.83,
+    "carrier": "blue dart",
+    "vehicle_type": "bike",
+    "regional_slot_demand_7d": 1.0,
+    "slot_capacity": 115,
+    "slot_utilization_before_booking": 0.385,
+    "base_slot_price": 274.48,
+    "peak_surcharge": 0.0,
+    "weather_surcharge": 0.0,
+    "slot_price": 264.48,
+    "price_per_km": 24.951,
+    "price_vs_region_slot_median": 134.45
+  },
+  "min_price_multiplier": 0.5,
+  "max_price_multiplier": 2.5,
+  "n_steps": 15
+}
 ```
+
+The endpoint returns:
+- `recommended_price`: Dynamic price balancing expected revenue and slot utilization
+- `current_price` and `current_probability`
+- `recommended_probability`
+- `evaluated_range` and `candidate_curve` (points with predicted probabilities, expected revenues, and operational scores)
+- `policy_explanation`: Narrative explaining evaluation and bounds
+- `decision_support_disclaimer`
+
+### Operations Dashboard
+
+```http
+GET /
+```
+
+Interactive, responsive web console for operators to test scenarios, review elasticity curves, and simulate dynamic pricing recommendations in real time. Interactive API documentation is also available at `/docs`.
 
 ---
 
 ## Project Structure
 
 ```text
-slot-pricing-ml/
+SlotWise/
 ├── api/
 │   ├── app.py
 │   ├── schemas.py
-│   ├── services/
-│   └── tests/
+│   └── static/
+│       └── index.html
 ├── ml/
 │   ├── config.py
 │   ├── data/
 │   │   ├── raw/
 │   │   └── processed/
 │   ├── features/
+│   │   ├── build_operational_reference.py
+│   │   ├── clean_ecom_orders.py
+│   │   ├── generate_candidate_slots.py
+│   │   ├── generate_prices_and_labels.py
+│   │   ├── prepare_vrp_templates.py
+│   │   ├── profile_sources.py
+│   │   ├── validate_dataset_reliability.py
+│   │   └── validate_final_dataset.py
 │   ├── training/
+│   │   └── train.py
 │   ├── evaluation/
+│   │   └── evaluate_model.py
+│   ├── pricing/
+│   │   └── recommender.py
 │   └── artifacts/
-├── notebooks/
+│       ├── model_pipeline.joblib
+│       ├── model_metadata.json
+│       ├── test_metrics.json
+│       ├── feature_importance.json
+│       └── evaluation_report.md
 ├── tests/
-├── .github/workflows/
+│   ├── test_data_integrity.py
+│   ├── test_model_pipeline.py
+│   ├── test_pricing_policy.py
+│   ├── test_api.py
+│   └── test_smoke.py
 ├── .gitignore
 ├── README.md
 ├── requirements.txt
@@ -499,8 +586,8 @@ slot-pricing-ml/
 ### 1. Clone the repository
 
 ```bash
-git clone [https://github.com/your-username/slot-pricing-ml.git](https://github.com/your-username/slot-pricing-ml.git)
-cd slot-pricing-ml
+git clone https://github.com/your-username/SlotWise.git
+cd SlotWise
 ```
 
 ### 2. Create and activate a virtual environment
@@ -522,117 +609,97 @@ On Windows:
 pip install -r requirements.txt
 ```
 
-### 4. Download source datasets
+### 4. Data preparation pipeline (Already Complete)
 
-Place the downloaded files in:
-
-```text
-ml/data/raw/
-```
-
-Required files:
-
-```text
-E-Commerce Order Fulfillment Dataset (50K Records).csv
-Delivery_Logistics.csv
-XY.xlsx
-TW.xlsx
-```
-
-### 5. Run the data preparation pipeline
+To re-run or audit the existing preprocessing pipeline:
 
 ```bash
-python -m ml.features.profile_sources
-python -m ml.features.clean_ecom_orders
-python -m ml.features.prepare_vrp_templates
-python -m ml.features.build_operational_reference
-python -m ml.features.generate_candidate_slots
-python -m ml.features.generate_prices_and_labels
 python -m ml.features.validate_final_dataset
 python -m ml.features.validate_dataset_reliability
 ```
 
-### 6. Train the model
+### 5. Train the model
+
+Trains Dummy baseline, Logistic Regression baseline, and XGBoost, evaluates on the chronological validation split, and exports the inference pipeline:
 
 ```bash
 python -m ml.training.train
 ```
 
-### 7. Evaluate the model
+Outputs:
+- `ml/artifacts/model_pipeline.joblib`
+- `ml/artifacts/model_metadata.json`
+
+### 6. Evaluate the model on held-out test data
+
+Evaluates the frozen model on the held-out test split only and computes ranking metrics, calibration deciles, and SHAP TreeExplainer feature importance:
 
 ```bash
 python -m ml.evaluation.evaluate_model
 ```
 
-This evaluates the trained model on the held-out test set and saves:
+Outputs:
+- `ml/artifacts/test_metrics.json`
+- `ml/artifacts/feature_importance.json`
+- `ml/artifacts/evaluation_report.md`
 
-```text
-ml/artifacts/test_metrics.json
-```
-
-### 8. Run the FastAPI service
+### 7. Run the FastAPI service and Operations Dashboard
 
 ```bash
 uvicorn api.app:app --reload
 ```
 
 Open:
+- Dashboard: [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
+- Interactive API Docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- Health Check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
 
-```text
-http://127.0.0.1:8000/docs
-```
-
-### 9. Run tests
+### 8. Run automated tests
 
 ```bash
-pytest
+python -m pytest -v
 ```
 
 ---
 
-## Deployment
+## Model Evaluation Results
 
-The FastAPI service is deployed to Vercel.
+Model evaluation is performed exclusively on the held-out test split (13,518 candidate slot offers across 4,506 unique orders) representing chronologically future orders with zero test-set tuning.
 
-Vercel supports FastAPI applications through its Python runtime and deploys them as serverless functions.
+### Verified Test Split Metrics
 
-### Deployment steps
+| Metric Category | Metric | Test Split Value | Baseline (Random) | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Choice Ranking** | **Top-1 Choice Accuracy** | **0.6651** | 0.3333 | Top-scored slot chosen in **66.5%** of 3-slot choice sets |
+| **Choice Ranking** | **Top-2 Choice Accuracy** | **0.9092** | 0.6667 | Chosen slot in top 2 in **90.9%** of choice sets |
+| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.8174** | 0.6111 | Evaluates ranking position of the selected slot |
+| **Choice Calibration** | **Choice-Set Log Loss** | **0.8691** | 1.0986 | Log loss using within-order normalized choice probabilities |
+| **Row Classification** | **PR-AUC (Primary)** | **0.5843** | 0.3333 | Substantial lift of **+0.2510** over class prior baseline |
+| **Row Classification** | **ROC-AUC** | **0.7581** | 0.5000 | Strong discriminative ability between selected & non-selected slots |
+| **Row Calibration** | **Brier Score** | **0.1811** | 0.2222 | Low quadratic penalty; probabilities are well-calibrated |
+| **Row Classification** | **Log Loss** | **0.5368** | 0.6365 | Logarithmic penalty confirms well-behaved probability bounds |
 
-1. Push the repository to GitHub.
-2. Import the repository into Vercel.
-3. Ensure `requirements.txt` is present.
-4. Ensure `api/app.py` exposes a FastAPI `app` instance.
-5. Deploy the project.
-6. Test the public URL.
+### Baseline Comparison on Test Set
 
-Example:
+| Approach / Policy | Top-1 Accuracy | Top-2 Accuracy | MRR | Choice Log Loss | Row PR-AUC | Row Brier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.2222 |
+| **Always Lowest Price Rule** | 0.4368 | 0.7712 | 0.6976 | N/A | N/A | N/A |
+| **Always Highest Price Rule** | 0.1101 | 0.4281 | 0.4874 | N/A | N/A | N/A |
+| **Logistic Regression Baseline** | 0.6305 | 0.8074 | 0.7832 | 0.9531 | 0.5559 | 0.1906 |
+| **Tuned Frozen XGBoost (Selected)** | **0.6651** | **0.9092** | **0.8174** | **0.8691** | **0.5843** | **0.1811** |
 
-```text
-[https://your-project.vercel.app/docs](https://your-project.vercel.app/docs)
-[https://your-project.vercel.app/health](https://your-project.vercel.app/health)
-```
+### Lead-Time Investigation & Leakage Audit
 
----
+1. **Non-Leakage Verification:** `lead_time_hours` represents the duration between order placement and delivery window start ($t_{slot} - t_{order}$). Because this interval is displayed to customers at checkout, it is **known before slot selection** and is not post-choice leakage.
+2. **Deterministic Collinearity:** Because the synthetic orders normalize order times to midnight and slots to next-day delivery, $\text{lead\_time\_hours} = 24 + \text{slot\_start\_hour}$ identically for 100% of rows ($r = 1.000$).
+3. **Feature Ablation:** Removing `lead_time_hours` during validation ablation yielded Top-1 accuracy of 0.6538 (vs 0.6545 baseline) and PR-AUC of 0.5727 (vs 0.5728 baseline). The model achieves near-identical ranking because `slot_start_hour` preserves the exact same temporal ordering.
 
-## Model Evaluation
+### Subgroup Stability Highlights
 
-Model evaluation is performed only on the held-out test set after the model and preprocessing pipeline are frozen.
-
-The evaluation script calculates:
-
-```text
-ROC-AUC
-PR-AUC
-Brier score
-Precision
-Recall
-F1-score
-Classification report
-```
-
-The primary metric is PR-AUC because it measures how well the model identifies selected slots among candidate slots.
-
-The Brier score and calibration curve are used to assess whether predicted probabilities such as `p_booked = 0.80` are meaningful.
+- **Temporal Period:** Early Test (May-Sep 2025: Top-1 = 0.6622, PR-AUC = 0.5824) vs. Late Test (Sep-Dec 2025: Top-1 = 0.6679, PR-AUC = 0.5861) indicates stable temporal performance.
+- **Regions:** Consistent Top-1 choice accuracy across all 5 regions (East: 0.6611, Central: 0.6725, North: 0.6633, South: 0.6622, West: 0.6663).
+- **Price Terciles:** Higher selection rate on low-price tercile (39.8%) vs high-price tercile (26.9%), matching expected price elasticity.
 
 ---
 
