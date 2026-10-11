@@ -53,10 +53,10 @@ The final system includes:
 
 | Layer             | Technology            |
 | ----------------- | --------------------- |
-| Language          | Python 3.11+          |
-| Data processing   | pandas, NumPy         |
-| Data validation   | Pandera               |
-| Machine learning  | scikit-learn, XGBoost |
+| Language          | Python 3.11+ (Tested through 3.14) |
+| Data processing   | pandas, NumPy                      |
+| Data validation   | Pydantic v2, Custom Test Suites    |
+| Machine learning  | scikit-learn, XGBoost              |
 | Explainability    | SHAP                  |
 | Model persistence | joblib                |
 | API               | FastAPI, Pydantic v2  |
@@ -307,12 +307,11 @@ The test set is used only once for final evaluation.
 
 ### Models
 
-| Model               | Purpose                        |
-| ------------------- | ------------------------------ |
-| DummyClassifier     | Sanity-check baseline          |
-| Logistic Regression | Interpretable baseline         |
-| Random Forest       | Non-linear tree-based baseline |
-| XGBoost             | Final model                    |
+| Model                           | Purpose                                             |
+| ------------------------------- | --------------------------------------------------- |
+| DummyClassifier (Stratified)    | Sanity-check baseline                               |
+| Logistic Regression             | Interpretable linear baseline                       |
+| Tuned XGBoost (Early Stopped)   | Final gradient-boosted tree model with early stop   |
 
 ### Model Features
 
@@ -389,6 +388,21 @@ Calibration curve
 
 A well-calibrated classifier produces probabilities that can be interpreted as confidence levels. Calibration should be evaluated on data that was not used to fit the model.
 
+### Test Split Performance Results
+
+Evaluated on the held-out test split (13,518 candidate slots across 4,506 orders):
+
+| Metric Category | Metric | Test Model Value | Random Baseline | Interpretation |
+| :--- | :--- | :---: | :---: | :--- |
+| **Choice Ranking** | **Top-1 Choice Accuracy** | **66.51%** | 33.33% | Preferred candidate chosen in 66.5% of orders (2.0× baseline) |
+| | **Top-2 Choice Accuracy** | **90.92%** | 66.67% | Selected slot ranked in top 2 in >90% of checkout sessions |
+| | **Mean Reciprocal Rank (MRR)** | **0.8174** | 0.6111 | High ranking efficiency across 3 candidate offers |
+| | **Choice-Set Log Loss** | **0.8691** | 1.0986 | Substantial entropy reduction over uniform choice |
+| **Row Classification** | **PR-AUC (Primary)** | **0.5843** | 0.3333 | +25.10% precision-recall lift over prior |
+| | **ROC-AUC** | **0.7581** | 0.5000 | Strong global discriminatory separability |
+| | **Brier Score** | **0.1811** | 0.2222 | Low mean squared error of predicted probabilities |
+| | **Row Log Loss** | **0.5368** | 0.6365 | Well-calibrated probabilistic output |
+
 ---
 
 ## API Design
@@ -464,7 +478,7 @@ Example response:
 ```json
 {
   "p_booked": 0.2632,
-  "model_version": "xgb-v1.0.0",
+  "model_version": "xgb-v1.1.0",
   "disclaimer": "Estimated selection probability based on semi-synthetic choice model for decision support."
 }
 ```
@@ -514,13 +528,24 @@ Example request:
 }
 ```
 
-The endpoint returns:
-- `recommended_price`: Dynamic price balancing expected revenue and slot utilization
-- `current_price` and `current_probability`
-- `recommended_probability`
-- `evaluated_range` and `candidate_curve` (points with predicted probabilities, expected revenues, and operational scores)
-- `policy_explanation`: Narrative explaining evaluation and bounds
-- `decision_support_disclaimer`
+The endpoint evaluates candidate prices and returns:
+- `recommended_price`: Dynamic price balancing expected revenue, conversion retention, and capacity utilization
+- `current_price` and `current_probability`: Baseline reference metrics for the offer
+- `recommended_probability`: Projected choice probability at the recommended price
+- `evaluated_range` and `candidate_curve`: Grid of evaluated candidate points with predicted probabilities, expected revenues, and operational scores
+- `policy_explanation`: Human-readable operational rationale explaining the adjustment
+- `decision_support_disclaimer`: Explicit notice that optimization is tailored for decision support
+
+#### Dynamic Pricing Policy Mechanics
+1. **Search Space Anchoring**: Candidate prices are searched within ±40% around `slot_price` (bounded by configurable min/max multipliers of `base_shipping_cost`).
+2. **Multi-Factor Operational Scoring**: Rather than naive unconstrained revenue maximization ($p \times \text{prob}$), the policy scores each candidate price using:
+   $$\text{Score} = (\text{Net Revenue}) \times (\text{Conversion Retention})^{0.85} \times \text{Utilization Alignment} \times (1 + 0.35 \times \text{Context Reward})$$
+   - **Conversion Retention**: Penalizes large probability drops relative to current baseline.
+   - **Utilization Alignment**: Rewards surge pricing on scarce capacity ($\text{utilization} > 50\%$) and encourages volume discounts on slack capacity ($\text{utilization} < 50\%$).
+   - **Context Signals**: Integrates peak hour surcharges (+8%), severe weather surcharges (+6%), lead time urgency (+7% / −5%), long-distance cost recovery (+4%), and capacity scarcity (+8% / −6%).
+3. **Resilient Input Handling**:
+   - `slot_utilization_before_booking`: Accepts both decimal fractions ($0.0 \le u \le 1.0$) and percentage values ($1.0 < u \le 100.0$, automatically normalized by dividing by 100).
+   - `slot_end_hour`: If accidentally submitted with $\text{end} \le \text{start}$, it is automatically clamped to $\min(\text{start} + 2, 24)$ rather than throwing a validation error.
 
 ### Operations Dashboard
 

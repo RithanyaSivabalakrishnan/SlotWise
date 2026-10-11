@@ -125,9 +125,9 @@ class SlotPriceRecommender:
         if distance_km > 30.0:
             factor *= 1.04
         if utilization > 0.75:
-            factor *= 0.92
+            factor *= 1.08  # High capacity scarcity -> scarcity premium
         elif utilization < 0.25:
-            factor *= 0.94
+            factor *= 0.94  # Slack capacity -> discount to stimulate volume
 
         return float(np.clip(factor, 0.70, 1.45))
 
@@ -228,10 +228,10 @@ class SlotPriceRecommender:
             conv_retention = (prob / anchor_prob) ** self._CONV_EXPONENT
 
             # 2. Utilization alignment
-            #    If utilization > 0.5 (congested), penalise price increases.
-            #    If utilization < 0.5 (slack), reward slight price decreases.
+            #    If utilization > 0.5 (scarce/congested), encourage premium pricing (rel_change > 0).
+            #    If utilization < 0.5 (slack/idle), encourage discounting (rel_change < 0) to fill capacity.
             rel_change = (p - current_price) / max(current_price, 1.0)
-            util_alignment = float(np.exp(-self._UTIL_GAMMA * (utilization - 0.5) * rel_change))
+            util_alignment = float(np.exp(self._UTIL_GAMMA * (utilization - 0.5) * rel_change))
 
             # 3. Context reward: Gaussian peak at ctx_factor × current_price
             dist_to_target = abs(p - target_price) / max(current_price, 1.0)
@@ -287,16 +287,16 @@ class SlotPriceRecommender:
         if lead_time < 12.0:
             context_parts.append(f"urgent {lead_time:.0f} h lead time (+7%)")
         elif lead_time > 60.0:
-            context_parts.append(f"long {lead_time:.0f} h lead time (−5%)")
+            context_parts.append(f"long {lead_time:.0f} h lead time (-5%)")
         if distance_km > 30.0:
             context_parts.append(f"long distance {distance_km:.0f} km (+4%)")
         if utilization > 0.75:
-            context_parts.append(f"near-capacity {util_pct}% (−8%)")
+            context_parts.append(f"near-capacity {util_pct}% (+8%)")
         elif utilization < 0.25:
-            context_parts.append(f"slack capacity {util_pct}% (−6%)")
+            context_parts.append(f"slack capacity {util_pct}% (-6%)")
 
         context_str = (
-            f" Operational signals: {', '.join(context_parts)} → net context adjustment {ctx_pct:+.1f}%."
+            f" Operational signals: {', '.join(context_parts)} -> net context adjustment {ctx_pct:+.1f}%."
             if context_parts
             else f" Net context adjustment: {ctx_pct:+.1f}%."
         )
