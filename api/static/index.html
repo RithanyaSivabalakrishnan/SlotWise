@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SlotWise — Dynamic Delivery-Slot Pricing Operations Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-page: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-surface-subtle: #f1f5f9;
+      --border-subtle: #e2e8f0;
+      --border-focus: #0d9488;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      --text-light: #94a3b8;
+      --accent-primary: #0d9488;
+      --accent-primary-hover: #0f766e;
+      --accent-primary-light: #f0fdfa;
+      --accent-emerald: #059669;
+      --amber-bg: #fffbeb;
+      --amber-border: #fde68a;
+      --amber-text: #b45309;
+      --red-bg: #fef2f2;
+      --red-border: #fecaca;
+      --red-text: #b91c1c;
+      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-family);
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Navigation Bar */
+    header {
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0.875rem 2rem;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+
+    .nav-container {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      background: linear-gradient(135deg, #0d9488, #059669);
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: 700;
+      font-size: 1.1rem;
+    }
+
+    .brand-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: -0.02em;
+    }
+
+    .brand-tag {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      background-color: var(--bg-surface-subtle);
+      padding: 2px 8px;
+      border-radius: 9999px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--accent-emerald);
+      background-color: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      padding: 4px 10px;
+      border-radius: 9999px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      background-color: var(--accent-emerald);
+      border-radius: 50%;
+    }
+
+    .nav-link {
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      color: var(--accent-primary);
+    }
+
+    /* Main Container */
+    main {
+      max-width: 1360px;
+      margin: 1.75rem auto;
+      padding: 0 1.5rem;
+    }
+
+    /* Banner / Operational Notice */
+    .notice-banner {
+      background-color: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      border-radius: var(--radius-md);
+      padding: 0.875rem 1.25rem;
+      margin-bottom: 1.5rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+
+    .notice-icon {
+      color: var(--amber-text);
+      font-weight: 700;
+      font-size: 1.1rem;
+      line-height: 1.2;
+    }
+
+    .notice-text {
+      font-size: 0.84rem;
+      color: #92400e;
+      line-height: 1.45;
+    }
+
+    .notice-text strong {
+      color: var(--amber-text);
+    }
+
+    /* Metric Cards Grid */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.75rem;
+    }
+
+    .metric-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.25rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-bottom: 0.375rem;
+    }
+
+    .metric-value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+
+    .metric-sub {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-top: 0.25rem;
+    }
+
+    .metric-badge {
+      font-size: 0.75rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+
+    .badge-positive {
+      background-color: #ecfdf5;
+      color: var(--accent-emerald);
+      border: 1px solid #a7f3d0;
+    }
+
+    /* Operations Workspace */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 1.5rem;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Panel Card */
+    .panel {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1.25rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .panel-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .preset-selector {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8125rem;
+    }
+
+    .preset-btn {
+      background-color: var(--bg-surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .preset-btn:hover {
+      background-color: #e2e8f0;
+      color: var(--text-main);
+    }
+
+    .preset-btn.active {
+      background-color: var(--accent-primary-light);
+      border-color: var(--accent-primary);
+      color: var(--accent-primary);
+      font-weight: 600;
+    }
+
+    /* Form Fields */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1rem 1.25rem;
+    }
+
+    @media (max-width: 600px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .form-group.full-width {
+      grid-column: 1 / -1;
+    }
+
+    label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: #334155;
+    }
+
+    .helper-text {
+      font-size: 0.7125rem;
+      color: var(--text-muted);
+    }
+
+    input, select {
+      font-family: inherit;
+      font-size: 0.875rem;
+      color: var(--text-main);
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.5rem 0.75rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      outline: none;
+    }
+
+    input:focus, select:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15);
+    }
+
+    .action-row {
+      display: flex;
+      gap: 0.75rem;
+      margin-top: 1.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    button.btn-primary {
+      flex: 1;
+      background-color: var(--accent-primary);
+      color: white;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 0.625rem 1.25rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      transition: background-color 0.15s ease;
+    }
+
+    button.btn-primary:hover {
+      background-color: var(--accent-primary-hover);
+    }
+
+    button.btn-secondary {
+      background-color: var(--bg-surface-subtle);
+      color: var(--text-main);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.625rem 1.25rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    button.btn-secondary:hover {
+      background-color: #e2e8f0;
+    }
+
+    /* Results Panel */
+    .results-container {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .result-highlight-card {
+      background: linear-gradient(to bottom right, #ffffff, #f0fdfa);
+      border: 1px solid #ccfbf1;
+      border-radius: var(--radius-md);
+      padding: 1.25rem;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1rem;
+    }
+
+    .highlight-item {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .highlight-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .highlight-val {
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: -0.02em;
+    }
+
+    .highlight-val.accent {
+      color: var(--accent-primary);
+    }
+
+    .highlight-sub {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-top: 0.125rem;
+    }
+
+    /* Explanation Box */
+    .explanation-box {
+      background-color: var(--bg-surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1rem;
+      font-size: 0.84rem;
+      color: #334155;
+      line-height: 1.5;
+    }
+
+    .explanation-box strong {
+      color: var(--text-main);
+    }
+
+    /* Chart / Table Section */
+    .chart-container {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1rem;
+    }
+
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.75rem;
+    }
+
+    .chart-title {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .curve-table-wrap {
+      max-height: 190px;
+      overflow-y: auto;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+    }
+
+    table.curve-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    table.curve-table th {
+      background-color: var(--bg-surface-subtle);
+      color: var(--text-muted);
+      font-weight: 600;
+      text-align: left;
+      padding: 6px 10px;
+      position: sticky;
+      top: 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    table.curve-table td {
+      padding: 6px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      color: var(--text-main);
+    }
+
+    table.curve-table tr.recommended-row {
+      background-color: #f0fdf4;
+      font-weight: 600;
+    }
+
+    table.curve-table tr.current-row {
+      background-color: #f8fafc;
+    }
+
+    /* Alert / Error states */
+    .error-box {
+      background-color: var(--red-bg);
+      border: 1px solid var(--red-border);
+      border-radius: var(--radius-md);
+      color: var(--red-text);
+      padding: 0.875rem 1rem;
+      font-size: 0.8125rem;
+      display: none;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-radius: 50%;
+      border-top-color: white;
+      animation: spin 0.8s ease-in-out infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    footer {
+      max-width: 1360px;
+      margin: 2rem auto;
+      padding: 1.5rem;
+      border-top: 1px solid var(--border-subtle);
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header>
+    <div class="nav-container">
+      <div class="brand">
+        <div class="brand-logo">S</div>
+        <div>
+          <span class="brand-title">SlotWise</span>
+          <span class="brand-tag">Operations Console</span>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <div class="status-badge" id="system-status-badge">
+          <span class="status-dot"></span>
+          <span id="model-version-display">Model Live (xgb-v1.1.0)</span>
+        </div>
+        <a href="/docs" target="_blank" class="nav-link">Interactive API Docs</a>
+        <a href="/health" target="_blank" class="nav-link">Health</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Notice Banner -->
+    <div class="notice-banner" role="alert">
+      <span class="notice-icon">&#9432;</span>
+      <div class="notice-text">
+        <strong>Semi-Synthetic Dataset Notice &amp; Operational Caveat:</strong>
+        Delivery slot choices and labels are generated via calibrated utility models.
+        Predictions and pricing recommendations represent <em>decision support under simulated elasticity</em>,
+        not guaranteed real-world customer behavior or unconstrained margin optimization.
+      </div>
+    </div>
+
+    <!-- Metrics Cards Row -->
+    <section class="metrics-grid" aria-label="Model Health and Metrics">
+      <div class="metric-card">
+        <div class="metric-label">Choice Top-1 Accuracy</div>
+        <div class="metric-value">
+          <span>66.5%</span>
+          <span class="metric-badge badge-positive">+33.2% Lift</span>
+        </div>
+        <div class="metric-sub">Top-2: 90.9% | MRR: 0.8174</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Test PR-AUC (Ranking)</div>
+        <div class="metric-value">
+          <span id="metric-pr-auc">0.5843</span>
+          <span class="metric-badge badge-positive">+0.2510 Lift</span>
+        </div>
+        <div class="metric-sub">Vs. 0.3333 random baseline</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Test Brier Score</div>
+        <div class="metric-value">0.1811</div>
+        <div class="metric-sub">Choice Log Loss: 0.8691</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Model Architecture</div>
+        <div class="metric-value" style="font-size: 1.25rem;">XGBoost (Early Stopped)</div>
+        <div class="metric-sub">Leakage-free time split evaluation</div>
+      </div>
+    </section>
+
+    <!-- Error Alert Box -->
+    <div id="error-box" class="error-box" role="alert"></div>
+
+    <!-- Main Workspace -->
+    <div class="workspace-grid">
+      <!-- Slot Configuration Form -->
+      <section class="panel" aria-labelledby="form-heading">
+        <div class="panel-header">
+          <h2 id="form-heading" class="panel-title">Slot &amp; Order Parameters</h2>
+          <div class="preset-selector">
+            <span style="color: var(--text-muted); font-size: 0.75rem;">Presets:</span>
+            <button type="button" class="preset-btn active" onclick="loadPreset('peak')">Peak Metro</button>
+            <button type="button" class="preset-btn" onclick="loadPreset('offpeak')">Off-Peak</button>
+            <button type="button" class="preset-btn" onclick="loadPreset('weather')">Storm Rush</button>
+          </div>
+        </div>
+
+        <form id="slot-form">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="slot_price">Offered Slot Price ($)</label>
+              <input type="number" id="slot_price" step="0.5" min="10" max="1000" value="264.48" required>
+              <span class="helper-text">Current customer price</span>
+            </div>
+
+            <div class="form-group">
+              <label for="base_shipping_cost">Base Shipping Cost ($)</label>
+              <input type="number" id="base_shipping_cost" step="1" min="10" max="1000" value="248.0" required>
+              <span class="helper-text">Logistics cost anchor</span>
+            </div>
+
+            <div class="form-group">
+              <label for="slot_start_hour">Window Hours</label>
+              <div style="display: flex; gap: 0.5rem;">
+                <input type="number" id="slot_start_hour" min="0" max="22" value="18" placeholder="Start" style="width: 50%;" required>
+                <input type="number" id="slot_end_hour" min="1" max="24" value="20" placeholder="End" style="width: 50%;" required>
+              </div>
+              <span class="helper-text">Delivery window (2h or 4h)</span>
+            </div>
+
+            <div class="form-group">
+              <label for="is_peak_slot">Slot Demand Type</label>
+              <select id="is_peak_slot">
+                <option value="1" selected>Peak Slot (18:00 - 22:00)</option>
+                <option value="0">Off-Peak Slot</option>
+              </select>
+              <span class="helper-text">High-congestion period</span>
+            </div>
+
+            <div class="form-group">
+              <label for="lead_time_hours">Lead Time (Hours)</label>
+              <input type="number" id="lead_time_hours" step="1" min="4" max="72" value="32.0" required>
+              <span class="helper-text">Hours until slot starts (4 to 72)</span>
+            </div>
+
+            <div class="form-group">
+              <label for="distance_km">Distance (km)</label>
+              <input type="number" id="distance_km" step="0.5" min="0.5" max="300" value="10.6" required>
+              <span class="helper-text">Depot to customer delivery distance</span>
+            </div>
+
+            <div class="form-group">
+              <label for="slot_utilization_before_booking">Slot Utilization Before Booking</label>
+              <input type="number" id="slot_utilization_before_booking" step="0.05" min="0" max="1" value="0.385" required>
+              <span class="helper-text">Ratio (0.00 = empty, 1.00 = full)</span>
+            </div>
+
+            <div class="form-group">
+              <label for="slot_capacity">Slot Capacity</label>
+              <input type="number" id="slot_capacity" min="10" max="500" value="115" required>
+              <span class="helper-text">Total package slots available</span>
+            </div>
+
+            <div class="form-group">
+              <label for="customer_region">Customer Region</label>
+              <select id="customer_region">
+                <option value="East" selected>East</option>
+                <option value="South">South</option>
+                <option value="North">North</option>
+                <option value="Central">Central</option>
+                <option value="West">West</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="weather_condition">Weather Condition</label>
+              <select id="weather_condition">
+                <option value="Clear">Clear</option>
+                <option value="Rainy">Rainy</option>
+                <option value="Hot" selected>Hot</option>
+                <option value="Cold">Cold</option>
+                <option value="Stormy">Stormy</option>
+                <option value="Foggy">Foggy</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="shipping_mode">Shipping Mode</label>
+              <select id="shipping_mode">
+                <option value="Express" selected>Express</option>
+                <option value="Standard">Standard</option>
+                <option value="Same Day">Same Day</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="carrier">Carrier Partner</label>
+              <select id="carrier">
+                <option value="blue dart" selected>Blue Dart</option>
+                <option value="amazon logistics">Amazon Logistics</option>
+                <option value="delhivery">Delhivery</option>
+                <option value="ekart">Ekart</option>
+                <option value="shadowfax">Shadowfax</option>
+                <option value="xpressbees">Xpressbees</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="btn-recommend" class="btn-primary" onclick="executeRecommendation()">
+              <span id="btn-spinner" class="spinner" style="display: none;"></span>
+              Recommend Dynamic Price
+            </button>
+            <button type="button" id="btn-predict" class="btn-secondary" onclick="executePrediction()">
+              Predict Probability Only
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Results & Recommendation Panel -->
+      <section class="panel" aria-labelledby="results-heading">
+        <div class="panel-header">
+          <h2 id="results-heading" class="panel-title">Recommendation &amp; Elasticity</h2>
+          <span style="font-size: 0.75rem; color: var(--text-muted);" id="evaluation-stamp">Ready</span>
+        </div>
+
+        <div class="results-container">
+          <!-- Highlighted Metric Cards -->
+          <div class="result-highlight-card">
+            <div class="highlight-item">
+              <span class="highlight-label">Recommended Price</span>
+              <span class="highlight-val accent" id="res-rec-price">$620.00</span>
+              <span class="highlight-sub" id="res-price-delta">Current: $264.48</span>
+            </div>
+            <div class="highlight-item">
+              <span class="highlight-label">Est. Selection Prob.</span>
+              <span class="highlight-val" id="res-rec-prob">27.6%</span>
+              <span class="highlight-sub" id="res-prob-delta">Current: 26.3%</span>
+            </div>
+          </div>
+
+          <!-- Policy Explanation Narrative -->
+          <div class="explanation-box" id="res-explanation">
+            <strong>Policy Narrative:</strong>
+            Evaluated 16 candidate prices within bounded multiplier range [$124.00, $620.00].
+            The recommendation balances expected shipping revenue against current capacity utilization.
+          </div>
+
+          <!-- Candidate Price Elasticity Table -->
+          <div class="chart-container">
+            <div class="chart-header">
+              <span class="chart-title">Candidate Price Curve</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">P &times; Probability</span>
+            </div>
+            <div class="curve-table-wrap">
+              <table class="curve-table" id="curve-table">
+                <thead>
+                  <tr>
+                    <th>Price</th>
+                    <th>Est. Selection Prob</th>
+                    <th>Exp. Revenue</th>
+                    <th>Capacity Score</th>
+                  </tr>
+                </thead>
+                <tbody id="curve-tbody">
+                  <tr>
+                    <td colspan="4" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">
+                      Click "Recommend Dynamic Price" to evaluate elasticity points.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Decision Support Disclaimer -->
+          <div style="font-size: 0.73rem; color: var(--text-muted); line-height: 1.4; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+            * <strong>Decision Support Disclaimer:</strong> Model associations are trained on semi-synthetic checkout records.
+            Actual conversion in production depends on customer brand affinity, competitor pricing, and basket value.
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    SlotWise &bull; Classical Machine Learning for Dynamic Logistics Slot Pricing &bull; Leakage-Free Chronological Splitting
+  </footer>
+
+  <script>
+    // Presets
+    const presets = {
+      peak: {
+        slot_price: 264.48,
+        base_shipping_cost: 248.0,
+        slot_start_hour: 18,
+        slot_end_hour: 20,
+        is_peak_slot: 1,
+        lead_time_hours: 32.0,
+        distance_km: 10.6,
+        slot_utilization_before_booking: 0.385,
+        slot_capacity: 115,
+        customer_region: "East",
+        weather_condition: "Hot",
+        shipping_mode: "Express",
+        carrier: "blue dart"
+      },
+      offpeak: {
+        slot_price: 155.0,
+        base_shipping_cost: 160.0,
+        slot_start_hour: 10,
+        slot_end_hour: 14,
+        is_peak_slot: 0,
+        lead_time_hours: 48.0,
+        distance_km: 15.2,
+        slot_utilization_before_booking: 0.22,
+        slot_capacity: 120,
+        customer_region: "Central",
+        weather_condition: "Clear",
+        shipping_mode: "Standard",
+        carrier: "delhivery"
+      },
+      weather: {
+        slot_price: 210.0,
+        base_shipping_cost: 180.0,
+        slot_start_hour: 19,
+        slot_end_hour: 21,
+        is_peak_slot: 1,
+        lead_time_hours: 24.0,
+        distance_km: 22.5,
+        slot_utilization_before_booking: 0.78,
+        slot_capacity: 90,
+        customer_region: "North",
+        weather_condition: "Stormy",
+        shipping_mode: "Express",
+        carrier: "amazon logistics"
+      }
+    };
+
+    function loadPreset(name) {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      event.target.classList.add('active');
+      const p = presets[name];
+      if (!p) return;
+      for (const [key, val] of Object.entries(p)) {
+        const el = document.getElementById(key);
+        if (el) el.value = val;
+      }
+    }
+
+    function gatherFormData() {
+      const baseCost = parseFloat(document.getElementById('base_shipping_cost').value);
+      const slotPrice = parseFloat(document.getElementById('slot_price').value);
+      const distance = parseFloat(document.getElementById('distance_km').value);
+      const startHour = parseInt(document.getElementById('slot_start_hour').value);
+      const endHour = parseInt(document.getElementById('slot_end_hour').value);
+      const duration = Math.max(1, endHour - startHour);
+
+      return {
+        lead_time_hours: parseFloat(document.getElementById('lead_time_hours').value),
+        slot_start_hour: startHour,
+        slot_end_hour: endHour,
+        slot_duration_hours: duration,
+        is_peak_slot: parseInt(document.getElementById('is_peak_slot').value),
+        is_weekend_slot: 0,
+        customer_region: document.getElementById('customer_region').value,
+        product_category: "Grocery",
+        shipping_mode: document.getElementById('shipping_mode').value,
+        base_shipping_cost: baseCost,
+        order_weekday: 3,
+        order_month: 6,
+        is_weekend_order: 0,
+        distance_km: distance,
+        weather_condition: document.getElementById('weather_condition').value,
+        package_weight_kg: 2.5,
+        carrier: document.getElementById('carrier').value,
+        vehicle_type: "bike",
+        regional_slot_demand_7d: 1.0,
+        slot_capacity: parseInt(document.getElementById('slot_capacity').value),
+        slot_utilization_before_booking: parseFloat(document.getElementById('slot_utilization_before_booking').value),
+        base_slot_price: baseCost + distance * 0.8,
+        peak_surcharge: parseInt(document.getElementById('is_peak_slot').value) ? 25.0 : 0.0,
+        weather_surcharge: ["Rainy", "Stormy", "Foggy"].includes(document.getElementById('weather_condition').value) ? 12.0 : 0.0,
+        slot_price: slotPrice,
+        price_per_km: parseFloat((slotPrice / Math.max(0.1, distance)).toFixed(3)),
+        price_vs_region_slot_median: 0.0
+      };
+    }
+
+    function showError(msg) {
+      const box = document.getElementById('error-box');
+      box.textContent = msg;
+      box.style.display = 'block';
+    }
+
+    function clearError() {
+      const box = document.getElementById('error-box');
+      box.style.display = 'none';
+      box.textContent = '';
+    }
+
+    async function executePrediction() {
+      clearError();
+      const payload = gatherFormData();
+      try {
+        const res = await fetch('/v1/predict-slot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Prediction failed');
+        }
+        const data = await res.json();
+        document.getElementById('res-rec-price').textContent = '$' + payload.slot_price.toFixed(2);
+        document.getElementById('res-price-delta').textContent = 'Current offered price';
+        document.getElementById('res-rec-prob').textContent = (data.p_booked * 100).toFixed(1) + '%';
+        document.getElementById('res-prob-delta').textContent = 'At offered price';
+        document.getElementById('res-explanation').innerHTML = `<strong>Probability Prediction:</strong> Estimated customer selection probability is <strong>${(data.p_booked * 100).toFixed(1)}%</strong> based on model version <code>${data.model_version}</code>.`;
+        document.getElementById('evaluation-stamp').textContent = 'Predicted at ' + new Date().toLocaleTimeString();
+      } catch (e) {
+        showError('Prediction Error: ' + e.message);
+      }
+    }
+
+    async function executeRecommendation() {
+      clearError();
+      const spinner = document.getElementById('btn-spinner');
+      spinner.style.display = 'inline-block';
+      const slotData = gatherFormData();
+
+      try {
+        const res = await fetch('/v1/recommend-price', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot: slotData })
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || 'Recommendation failed');
+        }
+        const data = await res.json();
+
+        // Update display
+        document.getElementById('res-rec-price').textContent = '$' + data.recommended_price.toFixed(2);
+        const delta = data.recommended_price - data.current_price;
+        const deltaSign = delta >= 0 ? '+' : '';
+        document.getElementById('res-price-delta').textContent = `Current: $${data.current_price.toFixed(2)} (${deltaSign}$${delta.toFixed(2)})`;
+
+        document.getElementById('res-rec-prob').textContent = (data.recommended_probability * 100).toFixed(1) + '%';
+        document.getElementById('res-prob-delta').textContent = `Current: ${(data.current_probability * 100).toFixed(1)}%`;
+
+        document.getElementById('res-explanation').innerHTML = `<strong>Policy Narrative:</strong> ${data.policy_explanation}`;
+        document.getElementById('evaluation-stamp').textContent = 'Evaluated at ' + new Date().toLocaleTimeString();
+
+        // Populate curve table
+        const tbody = document.getElementById('curve-tbody');
+        tbody.innerHTML = '';
+        data.candidate_curve.forEach(pt => {
+          const tr = document.createElement('tr');
+          if (Math.abs(pt.price - data.recommended_price) < 0.01) {
+            tr.classList.add('recommended-row');
+          } else if (Math.abs(pt.price - data.current_price) < 0.01) {
+            tr.classList.add('current-row');
+          }
+
+          tr.innerHTML = `
+            <td>$${pt.price.toFixed(2)} ${Math.abs(pt.price - data.recommended_price) < 0.01 ? '★' : ''}</td>
+            <td>${(pt.predicted_probability * 100).toFixed(1)}%</td>
+            <td>$${pt.expected_revenue.toFixed(2)}</td>
+            <td>$${pt.operational_score.toFixed(2)}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+      } catch (e) {
+        showError('Recommendation Error: ' + e.message);
+      } finally {
+        spinner.style.display = 'none';
+      }
+    }
+
+    // Load initial recommendation on page load
+    window.addEventListener('DOMContentLoaded', () => {
+      executeRecommendation();
+    });
+  </script>
+</body>
+</html>

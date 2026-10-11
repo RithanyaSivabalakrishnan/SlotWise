@@ -22,6 +22,77 @@ CANDIDATE_SLOTS_FILE = DATA_PROCESSED / "candidate_slots.parquet"
 FINAL_DATASET_FILE = DATA_PROCESSED / "delivery_slot_choice_events.parquet"
 GENERATION_METADATA_FILE = DATA_PROCESSED / "generation_metadata.json"
 
+MODEL_PIPELINE_FILE = ARTIFACTS / "model_pipeline.joblib"
+MODEL_METADATA_FILE = ARTIFACTS / "model_metadata.json"
+TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
+FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
+EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"
+
+MODEL_FEATURES = [
+    "lead_time_hours",
+    "slot_start_hour",
+    "slot_end_hour",
+    "slot_duration_hours",
+    "is_peak_slot",
+    "is_weekend_slot",
+    "customer_region",
+    "product_category",
+    "shipping_mode",
+    "base_shipping_cost",
+    "order_weekday",
+    "order_month",
+    "is_weekend_order",
+    "distance_km",
+    "weather_condition",
+    "package_weight_kg",
+    "carrier",
+    "vehicle_type",
+    "regional_slot_demand_7d",
+    "slot_capacity",
+    "slot_utilization_before_booking",
+    "base_slot_price",
+    "peak_surcharge",
+    "weather_surcharge",
+    "slot_price",
+    "price_per_km",
+    "price_vs_region_slot_median",
+]
+
+CATEGORICAL_FEATURES = [
+    "customer_region",
+    "product_category",
+    "shipping_mode",
+    "weather_condition",
+    "carrier",
+    "vehicle_type",
+]
+
+NUMERIC_FEATURES = [f for f in MODEL_FEATURES if f not in CATEGORICAL_FEATURES]
+
+TARGET = "slot_selected"
+
+FORBIDDEN_MODEL_FEATURES = [
+    "delivery_date",
+    "delivery_days",
+    "delivery_status",
+    "customer_rating",
+    "actual_delivery_time_hours",
+    "selection_probability_latent",
+    "selected_slot_rank",
+    "simulated_delivery_status",
+    "estimated_failure_risk",
+    "order_id",
+    "event_id",
+    "candidate_slot_id",
+    "split",
+    "order_date",
+    "slot_date",
+    "customer_x",
+    "customer_y",
+    "depot_x",
+    "depot_y",
+]
+
 N_CANDIDATE_SLOTS = 3
 SLOT_START_HOUR = 8
 SLOT_DURATIONS = [2, 4]
@@ -46,4 +117,4 @@ FAILURE_RISK_SENSITIVITY = 1.20
 UTILITY_NOISE_SCALE = 0.35
 
 VALIDATION_FRACTION = 0.15
-TEST_FRACTION = 0.15
+TEST_FRACTION = 0.15

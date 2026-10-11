@@ -1,0 +1,237 @@
+"""
+SlotWise FastAPI application.
+Provides endpoints for health checks, model metadata, slot choice probability prediction,
+dynamic price recommendations, and the operations dashboard.
+"""
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict
+
+import joblib
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from api.schemas import (
+    HealthResponse,
+    ModelInfoResponse,
+    PriceRecommendationRequest,
+    PriceRecommendationResponse,
+    SlotPredictionRequest,
+    SlotPredictionResponse,
+)
+from ml.config import (
+    MODEL_FEATURES,
+    MODEL_METADATA_FILE,
+    MODEL_PIPELINE_FILE,
+    TEST_METRICS_FILE,
+)
+from ml.pricing.recommender import PricingPolicyConfig, SlotPriceRecommender
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("slotwise.api")
+
+# Singleton state for lifecycle caching
+ml_state: Dict[str, Any] = {
+    "pipeline": None,
+    "metadata": {},
+    "test_metrics": {},
+    "recommender": None,
+}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Load machine learning artifacts once at startup."""
+    logger.info("Initializing SlotWise ML inference service...")
+
+    # Load Pipeline
+    if MODEL_PIPELINE_FILE.exists():
+        try:
+            ml_state["pipeline"] = joblib.load(MODEL_PIPELINE_FILE)
+            ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"])
+            logger.info(f"Loaded trained pipeline from {MODEL_PIPELINE_FILE}")
+        except Exception as e:
+            logger.error(f"Failed to load model pipeline: {e}")
+    else:
+        logger.warning(f"Model pipeline not found at {MODEL_PIPELINE_FILE}")
+
+    # Load Metadata
+    if MODEL_METADATA_FILE.exists():
+        try:
+            with open(MODEL_METADATA_FILE, "r") as f:
+                ml_state["metadata"] = json.load(f)
+            logger.info("Loaded model metadata.")
+        except Exception as e:
+            logger.error(f"Failed to load model metadata: {e}")
+
+    # Load Test Metrics
+    if TEST_METRICS_FILE.exists():
+        try:
+            with open(TEST_METRICS_FILE, "r") as f:
+                ml_state["test_metrics"] = json.load(f)
+            logger.info("Loaded test evaluation metrics.")
+        except Exception as e:
+            logger.error(f"Failed to load test metrics: {e}")
+
+    yield
+    logger.info("Shutting down SlotWise ML inference service.")
+
+
+app = FastAPI(
+    title="SlotWise Delivery Slot Dynamic Pricing API",
+    description="Probabilistic delivery-slot choice modeling and transparent price recommendation.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health", response_model=HealthResponse, tags=["System"])
+async def health_check():
+    """System health and availability endpoint."""
+    return HealthResponse(
+        status="ok",
+        service="SlotWise Dynamic Pricing API",
+        version="1.0.0",
+    )
+
+
+@app.get("/v1/model-info", response_model=ModelInfoResponse, tags=["Model"])
+async def get_model_info():
+    """Retrieve active model architecture, metadata, and held-out test metrics."""
+    if ml_state["pipeline"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model artifact is not loaded. Train the model first via 'python -m ml.training.train'.",
+        )
+
+    metadata = ml_state.get("metadata", {})
+    test_metrics = ml_state.get("test_metrics", {})
+
+    return ModelInfoResponse(
+        model_version=metadata.get("model_version", "xgb-v1.0.0"),
+        winning_model=metadata.get("winning_model", "XGBoost"),
+        is_calibrated=metadata.get("is_calibrated", False),
+        feature_count=len(MODEL_FEATURES),
+        features=MODEL_FEATURES,
+        created_at_utc=metadata.get("created_at_utc", "Unknown"),
+        test_metrics=test_metrics,
+        synthetic_data_limitation=(
+            "Model is evaluated on semi-synthetic choice events derived from simulated utility functions. "
+            "Metrics reflect agreement with simulated customer preferences rather than verified live transactions."
+        ),
+    )
+
+
+@app.post("/v1/predict-slot", response_model=SlotPredictionResponse, tags=["Prediction"])
+async def predict_slot(request: SlotPredictionRequest):
+    """
+    Predict the probability that a customer chooses this specific candidate delivery slot.
+    Returns estimated probability p_booked between 0.0 and 1.0.
+    """
+    if ml_state["pipeline"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model inference pipeline is not loaded.",
+        )
+
+    try:
+        features_dict = request.to_model_features()
+        df_input = pd.DataFrame([features_dict])[MODEL_FEATURES]
+        probabilities = ml_state["pipeline"].predict_proba(df_input)[:, 1]
+        p_booked = round(float(probabilities[0]), 4)
+
+        model_version = ml_state["metadata"].get("model_version", "xgb-v1.0.0")
+
+        return SlotPredictionResponse(
+            p_booked=p_booked,
+            model_version=model_version,
+            disclaimer="Estimated selection probability based on semi-synthetic choice model for decision support.",
+        )
+    except Exception as e:
+        logger.error(f"Inference error in predict_slot: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Inference computation error: {str(e)}",
+        )
+
+
+@app.post("/v1/recommend-price", response_model=PriceRecommendationResponse, tags=["Pricing"])
+async def recommend_price(request: PriceRecommendationRequest):
+    """
+    Recommend a transparent dynamic slot price by evaluating candidate prices across a bounded range.
+    Balances expected shipping revenue with pre-booking slot utilization.
+    """
+    if ml_state["recommender"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Price recommendation engine is not loaded.",
+        )
+
+    try:
+        policy_config = PricingPolicyConfig(
+            min_price_multiplier=request.min_price_multiplier or 0.5,
+            max_price_multiplier=request.max_price_multiplier or 2.5,
+            n_steps=request.n_steps or 15,
+        )
+
+        slot_data = request.slot.to_model_features()
+        res = ml_state["recommender"].recommend_price(slot_data, policy_config)
+        model_version = ml_state["metadata"].get("model_version", "xgb-v1.0.0")
+
+        return PriceRecommendationResponse(
+            recommended_price=res.recommended_price,
+            current_price=res.current_price,
+            current_probability=res.current_probability,
+            recommended_probability=res.recommended_probability,
+            evaluated_range=res.evaluated_range,
+            candidate_curve=[
+                {
+                    "price": pt.price,
+                    "predicted_probability": pt.predicted_probability,
+                    "expected_revenue": pt.expected_revenue,
+                    "operational_score": pt.operational_score,
+                }
+                for pt in res.candidate_curve
+            ],
+            policy_explanation=res.policy_explanation,
+            decision_support_disclaimer=res.decision_support_disclaimer,
+            model_version=model_version,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Pricing recommendation error: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Pricing recommendation calculation error: {str(e)}",
+        )
+
+
+# Dashboard HTML Endpoint
+@app.get("/", response_class=HTMLResponse, tags=["Dashboard"])
+async def get_dashboard():
+    """Render the SlotWise Operations Dashboard."""
+    dashboard_file = Path(__file__).resolve().parent / "static" / "index.html"
+    if dashboard_file.exists():
+        with open(dashboard_file, "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    return HTMLResponse(
+        content="<h1>SlotWise API</h1><p>Dashboard file not found. Visit <a href='/docs'>/docs</a>.</p>"
+    )
