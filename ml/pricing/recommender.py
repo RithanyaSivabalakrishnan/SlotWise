@@ -1,7 +1,14 @@
 """
 Transparent Dynamic Delivery Slot Price Recommendation Policy.
-Evaluates candidate prices over a bounded configurable range using model-predicted
-selection probabilities and operational context (utilization, base shipping cost).
+
+Evaluates candidate prices in a ±40% band around the current offered price
+(hard-bounded by config multipliers on base_cost as guardrails).
+
+Multi-factor scoring objective per candidate price p:
+  score(p) = (p × prob(p))              ← net expected revenue
+             × (prob(p)/prob_anchor)^β  ← conversion-drop protection
+             × exp(-γ × (u-0.5) × Δp%) ← utilization alignment
+             × (1 + 0.35 × context_reward(p)) ← peak/weather/lead-time/distance
 """
 
 from typing import Any, Dict, List, Optional
@@ -30,7 +37,7 @@ class PricingPolicyConfig(BaseModel):
         description="Maximum price multiplier applied to base shipping cost.",
     )
     n_steps: int = Field(
-        default=15,
+        default=16,
         ge=5,
         le=50,
         description="Number of candidate price points to evaluate across range.",
@@ -65,26 +72,81 @@ class PriceRecommendationResult(BaseModel):
 
 class SlotPriceRecommender:
     """
-    Transparent price recommender that scores candidate prices based on
-    predicted customer booking probability and operational utilization.
+    Transparent price recommender using a multi-factor operational scoring policy.
+
+    The candidate range is anchored around the current offered price (slot_price)
+    at ±40%, further bounded by hard guardrails (base_cost × multipliers).
+    Each candidate is scored using:
+      1. Net expected revenue: p × prob(p)
+      2. Conversion-drop protection: (prob(p)/prob_anchor)^1.8
+      3. Utilization alignment: penalise price increases when near-capacity,
+         reward when slack
+      4. Contextual target: Gaussian reward peaking at ctx_factor × current_price
+         driven by peak, weather, lead-time, and distance signals
     """
+
+    _CONV_EXPONENT: float = 1.8   # conversion-drop penalty exponent
+    _UTIL_GAMMA: float = 3.5       # utilization alignment strength
+    _ANCHOR_BAND: float = 0.40     # ±40% from current price
 
     def __init__(self, pipeline: Any):
         self.pipeline = pipeline
 
+    # ------------------------------------------------------------------
+    # Context factor from operational signals
+    # ------------------------------------------------------------------
+    def _context_factor(self, slot_data: Dict[str, Any]) -> float:
+        """
+        Returns a price-adjustment multiplier in [0.70, 1.45] based on:
+        - Peak slot: +8%    (demand premium)
+        - Stormy/Rainy/Foggy: +6%  (weather surcharge)
+        - Lead time < 12 h: +7%    (urgency surcharge)
+        - Lead time > 60 h: -5%    (stimulate far-future bookings)
+        - Distance > 30 km: +4%    (long-haul cost recovery)
+        - Utilization > 0.75: -8%  (near-capacity: shed demand)
+        - Utilization < 0.25: -6%  (slack: stimulate at lower price)
+        """
+        factor = 1.0
+
+        is_peak = int(slot_data.get("is_peak_slot", 0))
+        weather = str(slot_data.get("weather_condition", "Clear"))
+        lead_time = float(slot_data.get("lead_time_hours", 24.0))
+        distance_km = float(slot_data.get("distance_km", 10.0))
+        utilization = float(slot_data.get("slot_utilization_before_booking", 0.5))
+
+        if is_peak:
+            factor *= 1.08
+        if weather in ("Stormy", "Rainy", "Foggy"):
+            factor *= 1.06
+        if lead_time < 12.0:
+            factor *= 1.07
+        elif lead_time > 60.0:
+            factor *= 0.95
+        if distance_km > 30.0:
+            factor *= 1.04
+        if utilization > 0.75:
+            factor *= 0.92
+        elif utilization < 0.25:
+            factor *= 0.94
+
+        return float(np.clip(factor, 0.70, 1.45))
+
+    # ------------------------------------------------------------------
+    # Main recommendation method
+    # ------------------------------------------------------------------
     def recommend_price(
         self,
         slot_data: Dict[str, Any],
         config: Optional[PricingPolicyConfig] = None,
     ) -> PriceRecommendationResult:
         """
-        Evaluate candidate prices for a slot and recommend the price that
-        balances expected revenue and operational congestion.
+        Evaluate candidate prices and recommend the one with the highest
+        multi-factor operational score.
         """
         if config is None:
             config = PricingPolicyConfig()
 
-        # Validate core inputs
+        # --- Validate inputs ------------------------------------------------
         base_cost = float(slot_data.get("base_shipping_cost", 100.0))
         current_price = float(slot_data.get("slot_price", base_cost))
         distance_km = max(0.1, float(slot_data.get("distance_km", 10.0)))
@@ -97,27 +159,33 @@ class SlotPriceRecommender:
         if not (0.0 <= utilization <= 1.0):
             raise ValueError("slot_utilization_before_booking must be between 0.0 and 1.0.")
 
-        # Compute price bounds
-        min_price = max(1.0, round(base_cost * config.min_price_multiplier, 2))
-        max_price = round(base_cost * config.max_price_multiplier, 2)
+        # --- Candidate price range anchored on current_price ----------------
+        hard_floor = max(1.0, round(base_cost * config.min_price_multiplier, 2))
+        hard_ceiling = round(base_cost * config.max_price_multiplier, 2)
 
-        if min_price >= max_price:
-            raise ValueError(f"Invalid price bounds: min {min_price} >= max {max_price}.")
+        anchor_floor = max(hard_floor, round(current_price * (1.0 - self._ANCHOR_BAND), 2))
+        anchor_ceiling = min(hard_ceiling, round(current_price * (1.0 + self._ANCHOR_BAND), 2))
 
-        # Generate candidate prices
-        candidate_prices = np.linspace(min_price, max_price, config.n_steps).round(2).tolist()
+        # Guarantee a non-degenerate range
+        if anchor_floor >= anchor_ceiling:
+            anchor_floor = max(hard_floor, round(current_price * 0.85, 2))
+            anchor_ceiling = min(hard_ceiling, round(current_price * 1.20, 2))
+        if anchor_floor >= anchor_ceiling:
+            anchor_floor, anchor_ceiling = hard_floor, hard_ceiling
+        if anchor_floor >= anchor_ceiling:
+            raise ValueError(f"Invalid price bounds: min {anchor_floor} >= max {anchor_ceiling}.")
+
+        candidate_prices = np.linspace(anchor_floor, anchor_ceiling, config.n_steps).round(2).tolist()
         if current_price not in candidate_prices:
             candidate_prices.append(current_price)
             candidate_prices = sorted(list(set(candidate_prices)))
 
-        # Build DataFrame with candidate prices
+        # --- Build evaluation DataFrame -------------------------------------
+        region_median_offset = float(slot_data.get("price_vs_region_slot_median", 0.0))
+        implicit_median = current_price - region_median_offset
+
         records = []
         base_record = dict(slot_data)
-
-        # Baseline region median proxy if relative feature exists
-        region_median = float(slot_data.get("price_vs_region_slot_median", 0.0))
-        implicit_median = current_price - region_median
-
         for p in candidate_prices:
             row = dict(base_record)
             row["slot_price"] = p
@@ -130,46 +198,74 @@ class SlotPriceRecommender:
             if col not in eval_df.columns:
                 raise ValueError(f"Missing required feature for model evaluation: '{col}'")
 
-        # Predict selection probabilities for all candidate prices
         X_eval = eval_df[MODEL_FEATURES]
         probabilities = self.pipeline.predict_proba(X_eval)[:, 1]
 
-        # Score candidate prices
+        # --- Anchor probability at current_price ----------------------------
+        try:
+            anchor_idx = candidate_prices.index(current_price)
+            anchor_prob = float(probabilities[anchor_idx])
+        except ValueError:
+            anchor_prob = float(np.interp(current_price, candidate_prices, probabilities))
+        anchor_prob = max(anchor_prob, 1e-6)
+
+        # --- Context factor -------------------------------------------------
+        ctx_factor = self._context_factor(slot_data)
+        target_price = current_price * ctx_factor
+
+        # --- Score candidates -----------------------------------------------
         curve_points: List[PriceCandidatePoint] = []
         best_price = current_price
         best_score = -float("inf")
-        best_prob = 0.0
-        current_prob = 0.0
+        best_prob = anchor_prob
+        current_prob = anchor_prob
 
         for p, prob in zip(candidate_prices, probabilities):
+            prob = float(prob)
             expected_rev = p * prob
-            # Operational capacity factor:
-            # High utilization (u > 0.5): discount high probability to avoid overloading.
-            # Low utilization (u < 0.5): boost high probability to fill empty slots.
-            congestion_factor = 1.0 - 0.25 * (utilization - 0.5) * prob
-            operational_score = expected_rev * congestion_factor
+
+            # 1. Conversion-drop protection
+            conv_retention = (prob / anchor_prob) ** self._CONV_EXPONENT
+
+            # 2. Utilization alignment
+            #    If utilization > 0.5 (congested), penalise price increases.
+            #    If utilization < 0.5 (slack), reward slight price decreases.
+            rel_change = (p - current_price) / max(current_price, 1.0)
+            util_alignment = float(np.exp(-self._UTIL_GAMMA * (utilization - 0.5) * rel_change))
+
+            # 3. Context reward: Gaussian peak at ctx_factor × current_price
+            dist_to_target = abs(p - target_price) / max(current_price, 1.0)
+            context_reward = float(np.exp(-4.0 * dist_to_target))
+
+            operational_score = (
+                expected_rev
+                * conv_retention
+                * util_alignment
+                * (1.0 + 0.35 * context_reward)
+            )
 
             point = PriceCandidatePoint(
                 price=float(p),
                 predicted_probability=float(round(prob, 4)),
                 expected_revenue=float(round(expected_rev, 2)),
-                operational_score=float(round(operational_score, 2)),
+                operational_score=float(round(operational_score, 4)),
             )
             curve_points.append(point)
 
-            if p == current_price:
-                current_prob = float(prob)
+            if abs(p - current_price) < 0.01:
+                current_prob = prob
 
             if operational_score > best_score:
                 best_score = operational_score
                 best_price = p
-                best_prob = float(prob)
+                best_prob = prob
 
-        # Construct transparent explanation
+        # --- Build transparent explanation ----------------------------------
         util_pct = int(utilization * 100)
         curr_prob_pct = round(current_prob * 100, 1)
         best_prob_pct = round(best_prob * 100, 1)
         diff = round(best_price - current_price, 2)
+        ctx_pct = round((ctx_factor - 1.0) * 100, 1)
 
         if diff > 0:
             direction_text = f"an increase of ${diff:.2f} over current price"
@@ -178,14 +274,41 @@ class SlotPriceRecommender:
         else:
             direction_text = "maintaining current price"
 
+        # Collect which signals fired
+        is_peak = int(slot_data.get("is_peak_slot", 0))
+        weather = str(slot_data.get("weather_condition", "Clear"))
+        lead_time = float(slot_data.get("lead_time_hours", 24.0))
+
+        context_parts = []
+        if is_peak:
+            context_parts.append("peak hours (+8%)")
+        if weather in ("Stormy", "Rainy", "Foggy"):
+            context_parts.append(f"{weather.lower()} weather (+6%)")
+        if lead_time < 12.0:
+            context_parts.append(f"urgent {lead_time:.0f} h lead time (+7%)")
+        elif lead_time > 60.0:
+            context_parts.append(f"long {lead_time:.0f} h lead time (−5%)")
+        if distance_km > 30.0:
+            context_parts.append(f"long distance {distance_km:.0f} km (+4%)")
+        if utilization > 0.75:
+            context_parts.append(f"near-capacity {util_pct}% (−8%)")
+        elif utilization < 0.25:
+            context_parts.append(f"slack capacity {util_pct}% (−6%)")
+
+        context_str = (
+            f" Operational signals: {', '.join(context_parts)} → net context adjustment {ctx_pct:+.1f}%."
+            if context_parts
+            else f" Net context adjustment: {ctx_pct:+.1f}%."
+        )
+
         explanation = (
-            f"Evaluated {len(candidate_prices)} candidate prices within bounded range "
-            f"[${min_price:.2f}, ${max_price:.2f}] based on base shipping cost ${base_cost:.2f}. "
+            f"Evaluated {len(candidate_prices)} candidate prices within dynamic range "
+            f"[${anchor_floor:.2f}, ${anchor_ceiling:.2f}] anchored on current price ${current_price:.2f}. "
             f"The policy recommends ${best_price:.2f} ({direction_text}), "
             f"projecting an estimated selection probability of {best_prob_pct}% "
             f"(vs {curr_prob_pct}% currently). "
-            f"With pre-booking slot utilization at {util_pct}%, this recommendation balances expected "
-            f"shipping revenue against logistics capacity constraints."
+            f"Pre-booking utilization is {util_pct}%. The multi-factor score balances "
+            f"expected revenue, conversion retention, utilization alignment, and context rewards.{context_str}"
         )
 
         disclaimer = (
@@ -199,8 +322,8 @@ class SlotPriceRecommender:
             current_probability=float(round(current_prob, 4)),
             recommended_probability=float(round(best_prob, 4)),
             evaluated_range={
-                "min_price": min_price,
-                "max_price": max_price,
+                "min_price": anchor_floor,
+                "max_price": anchor_ceiling,
                 "step_count": len(candidate_prices),
             },
             candidate_curve=curve_points,

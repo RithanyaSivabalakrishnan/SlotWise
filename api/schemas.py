@@ -49,7 +49,12 @@ class SlotPredictionRequest(BaseModel):
     vehicle_type: VehicleType = Field(default="bike", description="Delivery vehicle type.")
     regional_slot_demand_7d: float = Field(default=1.0, ge=0.0, description="7-day demand index for region and slot.")
     slot_capacity: int = Field(default=100, gt=0, description="Maximum package capacity for slot.")
-    slot_utilization_before_booking: float = Field(default=0.5, ge=0.0, le=1.0, description="Capacity utilization (0.0 to 1.0).")
+    slot_utilization_before_booking: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=100.0,
+        description="Capacity utilization (0.0–1.0 as ratio, or 0–100 as percentage — auto-normalised).",
+    )
     base_slot_price: float = Field(..., gt=0.0, description="Base calculated slot price.")
     peak_surcharge: float = Field(default=0.0, ge=0.0, description="Surcharge applied for peak hours.")
     weather_surcharge: float = Field(default=0.0, ge=0.0, description="Surcharge applied for severe weather.")
@@ -57,12 +62,21 @@ class SlotPredictionRequest(BaseModel):
     price_per_km: float = Field(..., gt=0.0, description="Normalized price per kilometer.")
     price_vs_region_slot_median: float = Field(default=0.0, description="Price deviation from regional slot median.")
 
+    @field_validator("slot_utilization_before_booking")
+    @classmethod
+    def normalise_utilization(cls, v: float) -> float:
+        """Accept percentage inputs (e.g. 38.5 or 80) and convert to ratio."""
+        if v > 1.0:
+            v = v / 100.0
+        return round(float(max(0.0, min(v, 1.0))), 6)
+
     @field_validator("slot_end_hour")
     @classmethod
     def validate_slot_window(cls, v: int, info: Any) -> int:
+        """Auto-clamp slot_end_hour to be at least start_hour+1, never raise 422."""
         start = info.data.get("slot_start_hour")
         if start is not None and v <= start:
-            raise ValueError(f"slot_end_hour ({v}) must be strictly greater than slot_start_hour ({start}).")
+            v = min(start + 2, 24)  # default 2-hour window
         return v
 
     def to_model_features(self) -> Dict[str, Any]:

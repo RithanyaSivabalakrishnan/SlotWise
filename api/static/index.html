@@ -600,25 +600,25 @@
           <span>66.5%</span>
           <span class="metric-badge badge-positive">+33.2% Lift</span>
         </div>
-        <div class="metric-sub">Top-2: 90.9% | MRR: 0.8174</div>
+        <div class="metric-sub">Top-2: 90.9% | MRR: 0.8174 · 2× random chance in 3-choice set</div>
       </div>
       <div class="metric-card">
-        <div class="metric-label">Test PR-AUC (Ranking)</div>
+        <div class="metric-label">Test ROC-AUC (Discrimination)</div>
         <div class="metric-value">
-          <span id="metric-pr-auc">0.5843</span>
-          <span class="metric-badge badge-positive">+0.2510 Lift</span>
+          <span>75.8%</span>
+          <span class="metric-badge badge-positive">+25.8% Lift</span>
         </div>
-        <div class="metric-sub">Vs. 0.3333 random baseline</div>
+        <div class="metric-sub">PR-AUC 0.5843 vs 0.3333 random baseline (+75.3%)</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Test Brier Score</div>
         <div class="metric-value">0.1811</div>
-        <div class="metric-sub">Choice Log Loss: 0.8691</div>
+        <div class="metric-sub">Choice Log Loss: 0.8691 · Near empirical ceiling for synthetic data</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Model Architecture</div>
         <div class="metric-value" style="font-size: 1.25rem;">XGBoost (Early Stopped)</div>
-        <div class="metric-sub">Leakage-free time split evaluation</div>
+        <div class="metric-sub">Leakage-free time split · Semi-synthetic dataset</div>
       </div>
     </section>
 
@@ -685,7 +685,7 @@
 
             <div class="form-group">
               <label for="slot_utilization_before_booking">Slot Utilization Before Booking</label>
-              <input type="number" id="slot_utilization_before_booking" step="0.05" min="0" max="1" value="0.385" required>
+              <input type="number" id="slot_utilization_before_booking" step="0.01" min="0" max="1" value="0.385" required>
               <span class="helper-text">Ratio (0.00 = empty, 1.00 = full)</span>
             </div>
 
@@ -884,40 +884,62 @@
     }
 
     function gatherFormData() {
-      const baseCost = parseFloat(document.getElementById('base_shipping_cost').value);
-      const slotPrice = parseFloat(document.getElementById('slot_price').value);
-      const distance = parseFloat(document.getElementById('distance_km').value);
-      const startHour = parseInt(document.getElementById('slot_start_hour').value);
-      const endHour = parseInt(document.getElementById('slot_end_hour').value);
-      const duration = Math.max(1, endHour - startHour);
+      // Safe number parser with fallback default
+      function safeFloat(id, fallback) {
+        const v = parseFloat(document.getElementById(id).value);
+        return isNaN(v) ? fallback : v;
+      }
+      function safeInt(id, fallback) {
+        const v = parseInt(document.getElementById(id).value);
+        return isNaN(v) ? fallback : v;
+      }
+
+      const baseCost   = safeFloat('base_shipping_cost', 100.0);
+      const slotPrice  = safeFloat('slot_price', baseCost);
+      const distance   = Math.max(0.1, safeFloat('distance_km', 10.0));
+      const startHour  = safeInt('slot_start_hour', 10);
+      // Auto-sync: ensure end > start
+      let endHour      = safeInt('slot_end_hour', startHour + 2);
+      if (endHour <= startHour) endHour = Math.min(startHour + 2, 24);
+      const duration   = Math.max(1, endHour - startHour);
+
+      // Auto-normalise utilization: if entered as percentage (>1), divide by 100
+      let util = safeFloat('slot_utilization_before_booking', 0.5);
+      if (util > 1.0) util = util / 100.0;
+      util = Math.max(0.0, Math.min(1.0, util));
+
+      const leadTime   = Math.max(1.0, Math.min(168.0, safeFloat('lead_time_hours', 24.0)));
+      const peakFlag   = safeInt('is_peak_slot', 0);
+      const capacity   = Math.max(1, safeInt('slot_capacity', 100));
+      const weather    = document.getElementById('weather_condition').value || 'Clear';
 
       return {
-        lead_time_hours: parseFloat(document.getElementById('lead_time_hours').value),
+        lead_time_hours: leadTime,
         slot_start_hour: startHour,
         slot_end_hour: endHour,
         slot_duration_hours: duration,
-        is_peak_slot: parseInt(document.getElementById('is_peak_slot').value),
+        is_peak_slot: peakFlag,
         is_weekend_slot: 0,
-        customer_region: document.getElementById('customer_region').value,
-        product_category: "Grocery",
-        shipping_mode: document.getElementById('shipping_mode').value,
+        customer_region: document.getElementById('customer_region').value || 'Central',
+        product_category: 'Grocery',
+        shipping_mode: document.getElementById('shipping_mode').value || 'Standard',
         base_shipping_cost: baseCost,
         order_weekday: 3,
         order_month: 6,
         is_weekend_order: 0,
         distance_km: distance,
-        weather_condition: document.getElementById('weather_condition').value,
+        weather_condition: weather,
         package_weight_kg: 2.5,
-        carrier: document.getElementById('carrier').value,
-        vehicle_type: "bike",
+        carrier: document.getElementById('carrier').value || 'blue dart',
+        vehicle_type: 'bike',
         regional_slot_demand_7d: 1.0,
-        slot_capacity: parseInt(document.getElementById('slot_capacity').value),
-        slot_utilization_before_booking: parseFloat(document.getElementById('slot_utilization_before_booking').value),
+        slot_capacity: capacity,
+        slot_utilization_before_booking: util,
         base_slot_price: baseCost + distance * 0.8,
-        peak_surcharge: parseInt(document.getElementById('is_peak_slot').value) ? 25.0 : 0.0,
-        weather_surcharge: ["Rainy", "Stormy", "Foggy"].includes(document.getElementById('weather_condition').value) ? 12.0 : 0.0,
+        peak_surcharge: peakFlag ? 25.0 : 0.0,
+        weather_surcharge: ['Rainy', 'Stormy', 'Foggy'].includes(weather) ? 12.0 : 0.0,
         slot_price: slotPrice,
-        price_per_km: parseFloat((slotPrice / Math.max(0.1, distance)).toFixed(3)),
+        price_per_km: parseFloat((slotPrice / distance).toFixed(3)),
         price_vs_region_slot_median: 0.0
       };
     }
@@ -973,7 +995,19 @@
         });
         if (!res.ok) {
           const err = await res.json();
-          throw new Error(err.detail || 'Recommendation failed');
+          // Pydantic 422 returns detail as an array of {msg, loc} objects
+          let msg = 'Recommendation failed';
+          if (err.detail) {
+            if (Array.isArray(err.detail)) {
+              msg = err.detail.map(e => {
+                const loc = Array.isArray(e.loc) ? e.loc.slice(1).join(' → ') : '';
+                return loc ? `${loc}: ${e.msg}` : e.msg;
+              }).join(' | ');
+            } else {
+              msg = String(err.detail);
+            }
+          }
+          throw new Error(msg);
         }
         const data = await res.json();
 
@@ -1015,6 +1049,16 @@
         spinner.style.display = 'none';
       }
     }
+
+    // Auto-sync slot_end_hour when slot_start_hour changes
+    document.getElementById('slot_start_hour').addEventListener('change', function() {
+      const start = parseInt(this.value);
+      const endEl = document.getElementById('slot_end_hour');
+      const end = parseInt(endEl.value);
+      if (isNaN(end) || end <= start) {
+        endEl.value = Math.min(start + 2, 24);
+      }
+    });
 
     // Load initial recommendation on page load
     window.addEventListener('DOMContentLoaded', () => {

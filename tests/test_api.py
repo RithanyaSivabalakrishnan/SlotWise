@@ -62,14 +62,19 @@ def test_predict_slot_valid_input(client, valid_slot_payload):
     assert "model_version" in data
 
 
-def test_predict_slot_invalid_window(client, valid_slot_payload):
-    """POST /v1/predict-slot with slot_end_hour <= slot_start_hour should return 422."""
+def test_predict_slot_graceful_window(client, valid_slot_payload):
+    """POST /v1/predict-slot with slot_end_hour <= slot_start_hour is now auto-corrected.
+    Schema clamps end_hour to start+2 instead of rejecting with 422.
+    """
     bad_payload = dict(valid_slot_payload)
     bad_payload["slot_start_hour"] = 18
-    bad_payload["slot_end_hour"] = 16  # Invalid: end before start
+    bad_payload["slot_end_hour"] = 16  # end <= start: auto-clamped to 20
 
     resp = client.post("/v1/predict-slot", json=bad_payload)
-    assert resp.status_code == 422
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "p_booked" in data
+    assert 0.0 <= data["p_booked"] <= 1.0
 
 
 def test_predict_slot_invalid_category(client, valid_slot_payload):
