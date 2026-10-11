@@ -16,7 +16,10 @@ import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-from sklearn.frozen import FrozenEstimator
+try:
+    from sklearn.frozen import FrozenEstimator
+except ImportError:
+    FrozenEstimator = None
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
@@ -249,23 +252,47 @@ def train_models() -> Dict[str, Any]:
     X_train_trans = xgb_preprocessor.fit_transform(X_train)
     X_val_trans = xgb_preprocessor.transform(X_val)
 
-    # Validation-tuned hyperparameter configuration
-    best_xgb_params = {
-        "max_depth": 4,
-        "learning_rate": 0.08,
-        "n_estimators": 200,
-        "subsample": 0.90,
-        "colsample_bytree": 0.85,
-        "min_child_weight": 2,
+    # Systematic hyperparameter search on validation split
+    candidate_configs = [
+        {"max_depth": 4, "learning_rate": 0.08, "subsample": 0.90, "colsample_bytree": 0.85, "min_child_weight": 2},
+        {"max_depth": 5, "learning_rate": 0.04, "subsample": 0.85, "colsample_bytree": 0.85, "min_child_weight": 2},
+        {"max_depth": 6, "learning_rate": 0.04, "subsample": 0.85, "colsample_bytree": 0.80, "min_child_weight": 3},
+        {"max_depth": 4, "learning_rate": 0.05, "subsample": 0.85, "colsample_bytree": 0.85, "min_child_weight": 2},
+    ]
+
+    best_xgb_params = None
+    best_val_loss = float("inf")
+    best_n_trees = 41
+
+    print("   Searching hyperparameter candidates on validation split...")
+    for idx, cfg in enumerate(candidate_configs, 1):
+        test_params = dict(cfg)
+        test_params.update({
+            "n_estimators": 300,
+            "eval_metric": "logloss",
+            "random_state": RANDOM_SEED,
+            "n_jobs": -1,
+        })
+        clf = XGBClassifier(**test_params, early_stopping_rounds=25)
+        clf.fit(X_train_trans, y_train, eval_set=[(X_val_trans, y_val)], verbose=False)
+        trees = int(clf.best_iteration + 1)
+
+        val_probs = clf.predict_proba(X_val_trans)[:, 1]
+        loss = log_loss(y_val, np.clip(val_probs, 1e-15, 1.0 - 1e-15))
+        pr = average_precision_score(y_val, val_probs)
+        print(f"   Candidate {idx} (depth={cfg['max_depth']}, lr={cfg['learning_rate']}, trees={trees}): Val LogLoss={loss:.4f}, PR-AUC={pr:.4f}")
+
+        if loss < best_val_loss:
+            best_val_loss = loss
+            best_xgb_params = dict(cfg)
+            best_n_trees = trees
+
+    best_xgb_params.update({
         "eval_metric": "logloss",
         "random_state": RANDOM_SEED,
         "n_jobs": -1,
-    }
-
-    xgb_classifier = XGBClassifier(**best_xgb_params, early_stopping_rounds=25)
-    xgb_classifier.fit(X_train_trans, y_train, eval_set=[(X_val_trans, y_val)], verbose=False)
-    best_n_trees = int(xgb_classifier.best_iteration + 1)
-    print(f"   Optimal trees via early stopping: {best_n_trees}")
+    })
+    print(f"   Selected optimal config: depth={best_xgb_params['max_depth']}, lr={best_xgb_params['learning_rate']}, trees={best_n_trees}")
 
     final_params = dict(best_xgb_params)
     final_params["n_estimators"] = best_n_trees
@@ -287,10 +314,17 @@ def train_models() -> Dict[str, Any]:
 
     # 6. Probability Calibration check on validation split
     print("\n6. Checking probability calibration on validation split...")
-    calibrated_pipeline = CalibratedClassifierCV(
-        estimator=FrozenEstimator(final_pipeline),
-        method="sigmoid",
-    )
+    if FrozenEstimator is not None:
+        calibrated_pipeline = CalibratedClassifierCV(
+            estimator=FrozenEstimator(final_pipeline),
+            method="sigmoid",
+        )
+    else:
+        calibrated_pipeline = CalibratedClassifierCV(
+            estimator=final_pipeline,
+            method="sigmoid",
+            cv="prefit",
+        )
     calibrated_pipeline.fit(X_val, y_val)
     cal_val_proba = calibrated_pipeline.predict_proba(X_val)[:, 1]
     cal_row = compute_row_level_metrics(y_val, cal_val_proba, val_baseline_pr_auc)
