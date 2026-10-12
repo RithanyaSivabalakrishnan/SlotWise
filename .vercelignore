@@ -1,0 +1,11 @@
+.venv/
+venv/
+env/
+__pycache__/
+.pytest_cache/
+.git/
+.github/
+data/
+notebooks/
+tests/
+*.log
