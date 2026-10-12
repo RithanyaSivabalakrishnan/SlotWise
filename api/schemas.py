@@ -62,6 +62,37 @@ class SlotPredictionRequest(BaseModel):
     price_per_km: float = Field(..., gt=0.0, description="Normalized price per kilometer.")
     price_vs_region_slot_median: float = Field(default=0.0, description="Price deviation from regional slot median.")
 
+    # Within-order contrast features — represent relative slot attractiveness among the 3 candidates.
+    # When predicting for a single slot (without sibling context), use neutral defaults.
+    price_vs_order_mean: float = Field(
+        default=0.0,
+        description="Slot price minus the average price of the 3 candidates in this order."
+    )
+    price_rank_in_order: float = Field(
+        default=2.0,
+        ge=1.0, le=3.0,
+        description="Price rank among candidates (1=cheapest, 3=most expensive)."
+    )
+    hour_vs_order_max_hour: float = Field(
+        default=0.0,
+        description="Slot start hour minus the latest slot's start hour in this order."
+    )
+    is_latest_slot_in_order: float = Field(
+        default=0.0,
+        ge=0.0, le=1.0,
+        description="1 if this slot starts latest among the 3 candidates, else 0."
+    )
+    is_earliest_slot_in_order: float = Field(
+        default=0.0,
+        ge=0.0, le=1.0,
+        description="1 if this slot starts earliest among the 3 candidates, else 0."
+    )
+    norm_price_in_order: float = Field(
+        default=0.5,
+        ge=0.0, le=1.0,
+        description="Normalized slot price within the order: (price - min_price) / (max_price - min_price)."
+    )
+
     @field_validator("slot_utilization_before_booking")
     @classmethod
     def normalise_utilization(cls, v: float) -> float:

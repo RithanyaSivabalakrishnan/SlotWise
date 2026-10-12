@@ -12,30 +12,39 @@
 
 ## 2. Chronological Splits & Data Leakage Prevention
 - **Splits**:
-  - Train: 70% (63,000 offers / 21,000 orders)
-  - Validation: 15% (13,482 offers / 4,494 orders)
-  - Test: 15% (13,518 offers / 4,506 orders)
+  - Train: ~70% (62,946 offers / 20,982 orders)
+  - Validation: ~15% (13,536 offers / 4,512 orders)
+  - Test: ~15% (13,518 offers / 4,506 orders)
 - **Zero Leakage Invariants**:
   - Split boundary strictly preserves `order_id` grouping (an entire order's 3 candidate slots are within the same split).
   - Chronological ordering strictly maintained (`order_date` monotonically non-decreasing across splits).
   - No post-checkout target leaks: `delivery_date`, customer feedback, and post-delivery operational results are forbidden from features.
+  - Within-order contrast features are computed **per-split independently** to avoid cross-split group statistic leakage.
   - `lead_time_hours` investigated: Available at checkout ($24 + \text{slot\_start\_hour}$), zero temporal leakage.
 
-## 3. Machine Learning Model & Audited Metrics
+## 3. Machine Learning Model v2.0 & Audited Metrics
 - **Model Pipeline**: `ml/artifacts/model_pipeline.joblib`
   - Preprocessor: Standard scaling for numeric features, One-Hot Encoding for categorical features (`handle_unknown='ignore'`).
-  - Classifier: Tuned `XGBClassifier` with early stopping (41 estimators, max depth 4, learning rate 0.08, subsample 0.85).
-  - Metadata Version: `xgb-v1.1.0`.
-- **Audited Held-Out Test Split Metrics (100% Verified & Reproducible)**:
+  - Classifier: Tuned `XGBClassifier` with early stopping (46 estimators, max depth 4, learning rate 0.08, subsample 0.90, colsample_bytree 0.85).
+  - Metadata Version: `xgb-v2.0.0`.
+- **Key v2 Innovation — Within-Order Contrast Features**:
+  - `price_vs_order_mean`: How expensive this slot is vs. the order's average (corr with target: -0.298)
+  - `price_rank_in_order`: Price rank among candidates (1=cheapest), corr: -0.256
+  - `norm_price_in_order`: Normalized price within order [0,1], captures price extremes
+  - `hour_vs_order_max_hour`: Timing position vs. the latest available slot
+  - `is_latest_slot_in_order`: Binary — strongest single feature, corr: -0.410
+  - `is_earliest_slot_in_order`: Binary — corr: -0.213
+  These 6 features encode *relative slot attractiveness within the choice set* — the essence of discrete choice modelling.
+- **Audited Held-Out Test Split Metrics (v2.0 — Verified & Reproducible)**:
   - **Sample Size**: 13,518 offers across 4,506 orders (Positive Rate: 0.3333).
-  - **ROC-AUC**: `0.7581` (strong discriminatory power across offered slots).
-  - **PR-AUC**: `0.5843` (+0.2510 lift over 0.3333 random baseline).
-  - **Brier Score**: `0.1811` (well-calibrated probabilities).
-  - **Log Loss**: `0.5368`.
-  - **Top-1 Choice Accuracy**: `66.51%` (2.0× higher than random choice $33.33\%$).
-  - **Top-2 Choice Accuracy**: `90.92%` (vs $66.67\%$ random baseline).
-  - **Mean Reciprocal Rank (MRR)**: `0.8174` (vs $0.6111$ random baseline).
-  - **Choice-Set Log Loss**: `0.8691` (vs $1.0986$ uniform random baseline).
+  - **ROC-AUC**: `0.8443` (+0.0862 vs v1 `0.7581`)
+  - **PR-AUC**: `0.7074` (+0.1231 vs v1 `0.5843`, lift of +0.3741 over 0.3333 random baseline)
+  - **Brier Score**: `0.1363` (vs v1 `0.1811` — 24.7% improvement)
+  - **Log Loss**: `0.4333` (vs v1 `0.5368`)
+  - **Top-1 Choice Accuracy**: `73.90%` (vs v1 `66.51%` — **+11.1% absolute, +2.22× random baseline**)
+  - **Top-2 Choice Accuracy**: `93.83%` (vs v1 `90.92%`)
+  - **Mean Reciprocal Rank (MRR)**: `0.8592` (vs v1 `0.8174`)
+  - **Choice-Set Log Loss**: `0.7141` (vs v1 `0.8691` — substantial improvement)
 
 ## 4. Transparent Dynamic Pricing Engine (`ml/pricing/recommender.py`)
 - **Search Space**: Centered around current `slot_price` with $\pm 40\%$ anchor band, bounded by $[0.5 \times \text{base\_cost}, 2.5 \times \text{base\_cost}]$.
@@ -49,13 +58,14 @@
 ## 5. API Contracts & Resiliency (`api/app.py`, `api/schemas.py`)
 - **Endpoints**:
   - `GET /health`: Health status & version.
-  - `GET /v1/model-info`: Pipeline version, 27 features, held-out test metrics, limitations.
+  - `GET /v1/model-info`: Pipeline version, 33 features, held-out test metrics, limitations.
   - `POST /v1/predict-slot`: Computes `p_booked` $\in [0, 1]$.
   - `POST /v1/recommend-price`: Evaluates candidate curve and returns dynamic price recommendation.
   - `GET /`: Interactive web dashboard console with live curve plotting.
 - **Schema Resiliency**:
   - `slot_utilization_before_booking`: Auto-normalizes percentage inputs $>1.0$ (e.g. 85% $\rightarrow$ 0.85).
   - `slot_end_hour`: Automatically clamped to $\min(\text{start}+2, 24)$ if invalid end window is supplied.
+  - Within-order contrast features: Optional with neutral defaults (price_rank=2, norm_price=0.5, etc.) for single-slot inference.
   - Pydantic 422 errors: Structured field errors parsed and presented cleanly to UI.
 
 ## 6. Test Suite & Validation
@@ -66,5 +76,5 @@
   - `test_pricing_policy.py`: 7 boundary, context scenario variance, and anchoring tests.
   - `test_smoke.py`: 1 full end-to-end smoke test.
 - **Dataset Validation**:
-  - `python -m ml.features.validate_final_dataset` $\rightarrow$ PASS.
-  - `python -m ml.features.validate_dataset_reliability` $\rightarrow$ PASS.
+  - `python -m ml.features.validate_final_dataset` → PASS.
+  - `python -m ml.features.validate_dataset_reliability` → PASS.

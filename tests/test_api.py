@@ -19,7 +19,9 @@ def client():
 
 @pytest.fixture(scope="module")
 def valid_slot_payload():
+    from ml.training.train import engineer_within_order_features
     df = pd.read_parquet(FINAL_DATASET_FILE)
+    df = engineer_within_order_features(df[df["split"] == "train"].copy())
     return df[MODEL_FEATURES].iloc[0].to_dict()
 
 
@@ -38,7 +40,7 @@ def test_model_info_endpoint(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "model_version" in data
-    assert data["feature_count"] == 27
+    assert data["feature_count"] == 33
     assert "test_metrics" in data
     assert "synthetic_data_limitation" in data
 

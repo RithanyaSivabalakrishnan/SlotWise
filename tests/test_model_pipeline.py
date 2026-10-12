@@ -24,9 +24,11 @@ def pipeline():
 
 @pytest.fixture(scope="module")
 def sample_test_data():
-    """Retrieve sample rows from the held-out test split."""
+    """Retrieve sample rows from the held-out test split with within-order features engineered."""
+    from ml.training.train import engineer_within_order_features
     df = pd.read_parquet(FINAL_DATASET_FILE)
     test_df = df[df["split"] == "test"]
+    test_df = engineer_within_order_features(test_df.copy())
     return test_df[MODEL_FEATURES].iloc[:10]
 
 
@@ -65,8 +67,10 @@ def test_model_metadata_exists():
 
 def test_choice_set_probability_normalization(pipeline):
     """Verify that normalizing predicted candidate probabilities across an order sums to 1.0."""
+    from ml.training.train import engineer_within_order_features
     df = pd.read_parquet(FINAL_DATASET_FILE)
     test_df = df[df["split"] == "test"]
+    test_df = engineer_within_order_features(test_df.copy())
     sample_orders = test_df["order_id"].unique()[:10]
     sample_df = test_df[test_df["order_id"].isin(sample_orders)].copy()
 
@@ -82,8 +86,10 @@ def test_choice_set_probability_normalization(pipeline):
 
 def test_choice_set_ranking_structure(pipeline):
     """Verify within-order ranking produces ranks 1, 2, 3 for complete orders with 3 candidates."""
+    from ml.training.train import engineer_within_order_features
     df = pd.read_parquet(FINAL_DATASET_FILE)
     test_df = df[df["split"] == "test"]
+    test_df = engineer_within_order_features(test_df.copy())
     sample_orders = test_df["order_id"].unique()[:5]
     sample_df = test_df[test_df["order_id"].isin(sample_orders)].copy()
 

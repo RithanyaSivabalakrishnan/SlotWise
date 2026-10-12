@@ -19,7 +19,9 @@ def recommender():
 
 @pytest.fixture(scope="module")
 def sample_slot():
+    from ml.training.train import engineer_within_order_features
     df = pd.read_parquet(FINAL_DATASET_FILE)
+    df = engineer_within_order_features(df[df["split"] == "train"].copy())
     return df[MODEL_FEATURES].iloc[0].to_dict()
 
 

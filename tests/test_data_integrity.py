@@ -10,7 +10,9 @@ from ml.config import (
     FORBIDDEN_MODEL_FEATURES,
     MODEL_FEATURES,
     N_CANDIDATE_SLOTS,
+    RAW_MODEL_FEATURES,
     TARGET,
+    WITHIN_ORDER_FEATURES,
 )
 
 
@@ -23,11 +25,19 @@ def dataset():
 
 
 def test_required_columns_and_types(dataset):
-    """Verify all MODEL_FEATURES and TARGET are present with no nulls."""
+    """Verify all RAW_MODEL_FEATURES and TARGET are present with no nulls in the raw parquet.
+    Within-order contrast features (WITHIN_ORDER_FEATURES) are engineered at runtime
+    and are not stored in the raw parquet file."""
     assert TARGET in dataset.columns, f"Target '{TARGET}' not found."
-    for col in MODEL_FEATURES:
+    for col in RAW_MODEL_FEATURES:
         assert col in dataset.columns, f"Required feature '{col}' missing from dataset."
         assert dataset[col].isna().sum() == 0, f"Feature '{col}' contains NaN values."
+    # Verify within-order features are NOT in raw parquet (they're computed at runtime)
+    for col in WITHIN_ORDER_FEATURES:
+        assert col not in dataset.columns, (
+            f"Within-order engineered feature '{col}' should NOT be stored in raw parquet "
+            "(it is computed at training/evaluation time to prevent data leakage)."
+        )
 
 
 def test_one_selected_slot_per_order(dataset):

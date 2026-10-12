@@ -28,7 +28,8 @@ TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
 FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
 EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"
 
-MODEL_FEATURES = [
+# Base dataset features (available before within-order engineering)
+RAW_MODEL_FEATURES = [
     "lead_time_hours",
     "slot_start_hour",
     "slot_end_hour",
@@ -57,6 +58,18 @@ MODEL_FEATURES = [
     "price_per_km",
     "price_vs_region_slot_median",
 ]
+
+# Within-order contrast features (engineered at training/inference time per choice set)
+WITHIN_ORDER_FEATURES = [
+    "price_vs_order_mean",      # How expensive this slot is vs. the order's average
+    "price_rank_in_order",      # Price rank (1=cheapest) among the 3 candidates
+    "hour_vs_order_max_hour",   # Slot start hour minus the latest slot in the order
+    "is_latest_slot_in_order",  # 1 if this slot starts latest among candidates
+    "is_earliest_slot_in_order",# 1 if this slot starts earliest among candidates
+    "norm_price_in_order",      # (slot_price - order_min_price) / (order_max_price - order_min_price + 1e-6)
+]
+
+MODEL_FEATURES = RAW_MODEL_FEATURES + WITHIN_ORDER_FEATURES
 
 CATEGORICAL_FEATURES = [
     "customer_region",

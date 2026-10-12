@@ -3,6 +3,11 @@ Train reproducible delivery-slot choice models using leak-free chronological spl
 Evaluates both row-level metrics and order-choice-set ranking metrics.
 Compares Random Choice, Lowest Price rule, Highest Price rule, Logistic Regression baseline,
 and Tuned XGBoost with validation-based early stopping.
+
+v2.0: Adds within-order contrast features (price_vs_order_mean, price_rank_in_order,
+      hour_vs_order_max_hour, is_latest_slot_in_order, is_earliest_slot_in_order,
+      norm_price_in_order) that encode relative slot attractiveness — crucial for
+      discrete choice modelling.
 """
 
 import json
@@ -42,12 +47,47 @@ from ml.config import (
     NUMERIC_FEATURES,
     RANDOM_SEED,
     TARGET,
+    WITHIN_ORDER_FEATURES,
 )
+
+
+def engineer_within_order_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compute within-order contrast features for each candidate slot.
+    These features encode the *relative* attractiveness of a slot compared
+    to its siblings in the same choice set — essential for a discrete choice model.
+
+    IMPORTANT: Must be applied per-split independently to avoid cross-split leakage.
+    At inference time, all 3 candidate slots for an order must be passed together
+    to compute these group statistics.
+    """
+    df = df.copy()
+
+    grp_price = df.groupby("order_id")["slot_price"]
+    order_mean_price = grp_price.transform("mean")
+    order_min_price = grp_price.transform("min")
+    order_max_price = grp_price.transform("max")
+    price_range = (order_max_price - order_min_price).clip(lower=1e-6)
+
+    df["price_vs_order_mean"] = (df["slot_price"] - order_mean_price).round(4)
+    df["price_rank_in_order"] = grp_price.rank(ascending=True, method="first")
+    df["norm_price_in_order"] = ((df["slot_price"] - order_min_price) / price_range).round(4)
+
+    grp_hour = df.groupby("order_id")["slot_start_hour"]
+    order_max_hour = grp_hour.transform("max")
+    order_min_hour = grp_hour.transform("min")
+
+    df["hour_vs_order_max_hour"] = (df["slot_start_hour"] - order_max_hour).astype(float)
+    df["is_latest_slot_in_order"] = (df["slot_start_hour"] == order_max_hour).astype(float)
+    df["is_earliest_slot_in_order"] = (df["slot_start_hour"] == order_min_hour).astype(float)
+
+    return df
 
 
 def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Load final Parquet dataset and verify chronological splits and zero leakage.
+    Load final Parquet dataset, engineer within-order features, and verify
+    chronological splits and zero leakage.
     """
     print(f"Loading final dataset from {FINAL_DATASET_FILE}...")
     df = pd.read_parquet(FINAL_DATASET_FILE)
@@ -59,6 +99,21 @@ def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if not target_values.issubset({0, 1}):
         raise ValueError(f"Target has non-binary values: {target_values}")
 
+    # Check splits
+    splits = set(df["split"].unique())
+    expected_splits = {"train", "validation", "test"}
+    if not expected_splits.issubset(splits):
+        raise ValueError(f"Missing required splits. Found: {splits}")
+
+    # Engineer within-order features per split (leak-free: no cross-split group stats)
+    print("Engineering within-order contrast features (per-split, leak-free)...")
+    split_dfs = []
+    for split_name in ["train", "validation", "test"]:
+        split_df = df[df["split"] == split_name].copy()
+        split_df = engineer_within_order_features(split_df)
+        split_dfs.append(split_df)
+    df = pd.concat(split_dfs).sort_index()
+
     # Check forbidden features are excluded from MODEL_FEATURES
     forbidden_in_features = set(MODEL_FEATURES) & set(FORBIDDEN_MODEL_FEATURES)
     if forbidden_in_features:
@@ -66,11 +121,10 @@ def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
             f"Target leakage! Forbidden columns in MODEL_FEATURES: {forbidden_in_features}"
         )
 
-    # Check splits
-    splits = set(df["split"].unique())
-    expected_splits = {"train", "validation", "test"}
-    if not expected_splits.issubset(splits):
-        raise ValueError(f"Missing required splits. Found: {splits}")
+    # Verify all MODEL_FEATURES are now present
+    missing = [f for f in MODEL_FEATURES if f not in df.columns]
+    if missing:
+        raise ValueError(f"Missing engineered features in DataFrame: {missing}")
 
     train_df = df[df["split"] == "train"].copy()
     val_df = df[df["split"] == "validation"].copy()
@@ -240,7 +294,7 @@ def train_models() -> Dict[str, Any]:
     print(f"   Top-1 Accuracy: {lr_choice['top1_accuracy']:.4f} | MRR: {lr_choice['mean_reciprocal_rank']:.4f} | Choice Log Loss: {lr_choice['choice_set_log_loss']:.4f}")
 
     # 5. Tuned XGBoost Candidate Model (with validation early stopping)
-    print("\n5. Training Tuned XGBoost candidate model...")
+    print("\n5. Training Tuned XGBoost candidate models (expanded search)...")
     xgb_preprocessor = ColumnTransformer(
         transformers=[
             ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
@@ -252,35 +306,43 @@ def train_models() -> Dict[str, Any]:
     X_train_trans = xgb_preprocessor.fit_transform(X_train)
     X_val_trans = xgb_preprocessor.transform(X_val)
 
-    # Systematic hyperparameter search on validation split
+    # Expanded systematic hyperparameter search on validation split
+    # Optimized for choice-set ranking (deeper trees, lower LR, more trees)
     candidate_configs = [
+        # Original configs
         {"max_depth": 4, "learning_rate": 0.08, "subsample": 0.90, "colsample_bytree": 0.85, "min_child_weight": 2},
         {"max_depth": 5, "learning_rate": 0.04, "subsample": 0.85, "colsample_bytree": 0.85, "min_child_weight": 2},
         {"max_depth": 6, "learning_rate": 0.04, "subsample": 0.85, "colsample_bytree": 0.80, "min_child_weight": 3},
-        {"max_depth": 4, "learning_rate": 0.05, "subsample": 0.85, "colsample_bytree": 0.85, "min_child_weight": 2},
+        # New configs — deeper trees capture feature interactions better (peak*price, etc.)
+        {"max_depth": 6, "learning_rate": 0.05, "subsample": 0.80, "colsample_bytree": 0.75, "min_child_weight": 2, "gamma": 0.1},
+        {"max_depth": 7, "learning_rate": 0.03, "subsample": 0.80, "colsample_bytree": 0.70, "min_child_weight": 3, "gamma": 0.1},
+        {"max_depth": 5, "learning_rate": 0.06, "subsample": 0.85, "colsample_bytree": 0.80, "min_child_weight": 2, "reg_alpha": 0.1, "reg_lambda": 1.5},
+        {"max_depth": 6, "learning_rate": 0.03, "subsample": 0.90, "colsample_bytree": 0.80, "min_child_weight": 2, "reg_alpha": 0.05, "reg_lambda": 1.0},
+        {"max_depth": 8, "learning_rate": 0.02, "subsample": 0.75, "colsample_bytree": 0.70, "min_child_weight": 3, "gamma": 0.2},
     ]
 
     best_xgb_params = None
     best_val_loss = float("inf")
-    best_n_trees = 41
+    best_n_trees = 100
 
     print("   Searching hyperparameter candidates on validation split...")
     for idx, cfg in enumerate(candidate_configs, 1):
         test_params = dict(cfg)
         test_params.update({
-            "n_estimators": 300,
+            "n_estimators": 600,
             "eval_metric": "logloss",
             "random_state": RANDOM_SEED,
             "n_jobs": -1,
         })
-        clf = XGBClassifier(**test_params, early_stopping_rounds=25)
+        clf = XGBClassifier(**test_params, early_stopping_rounds=40)
         clf.fit(X_train_trans, y_train, eval_set=[(X_val_trans, y_val)], verbose=False)
         trees = int(clf.best_iteration + 1)
 
         val_probs = clf.predict_proba(X_val_trans)[:, 1]
         loss = log_loss(y_val, np.clip(val_probs, 1e-15, 1.0 - 1e-15))
         pr = average_precision_score(y_val, val_probs)
-        print(f"   Candidate {idx} (depth={cfg['max_depth']}, lr={cfg['learning_rate']}, trees={trees}): Val LogLoss={loss:.4f}, PR-AUC={pr:.4f}")
+        choice = compute_choice_set_metrics(val_df, val_probs)
+        print(f"   Candidate {idx} (depth={cfg['max_depth']}, lr={cfg['learning_rate']}, trees={trees}): Val LogLoss={loss:.4f}, PR-AUC={pr:.4f}, Top-1={choice['top1_accuracy']:.4f}")
 
         if loss < best_val_loss:
             best_val_loss = loss
@@ -331,16 +393,16 @@ def train_models() -> Dict[str, Any]:
     cal_choice = compute_choice_set_metrics(val_df, cal_val_proba)
     print(f"   Calibrated PR-AUC: {cal_row['pr_auc']:.4f} | Brier: {cal_row['brier_score']:.4f} | Top-1: {cal_choice['top1_accuracy']:.4f} | Choice Log Loss: {cal_choice['choice_set_log_loss']:.4f}")
 
-    # Select model: If calibrated model has equal/better choice loss and brier, select it; else final_pipeline
+    # Select model: If calibrated model has better choice loss, select it; else final_pipeline
     if cal_choice["choice_set_log_loss"] < xgb_choice["choice_set_log_loss"]:
         selected_pipeline = calibrated_pipeline
-        winning_name = "Calibrated Tuned XGBoost (Sigmoid)"
+        winning_name = "Calibrated Tuned XGBoost v2 (Sigmoid)"
         is_calibrated = True
         winning_row = cal_row
         winning_choice = cal_choice
     else:
         selected_pipeline = final_pipeline
-        winning_name = "Tuned XGBoost (Early Stopped)"
+        winning_name = "Tuned XGBoost v2 (Early Stopped, Within-Order Features)"
         is_calibrated = False
         winning_row = xgb_row
         winning_choice = xgb_choice
@@ -356,7 +418,7 @@ def train_models() -> Dict[str, Any]:
 
     # Save model metadata
     model_metadata = {
-        "model_version": "xgb-v1.1.0",
+        "model_version": "xgb-v2.0.0",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "random_seed": RANDOM_SEED,
         "winning_model": winning_name,
@@ -366,6 +428,7 @@ def train_models() -> Dict[str, Any]:
         "features": MODEL_FEATURES,
         "categorical_features": CATEGORICAL_FEATURES,
         "numeric_features": NUMERIC_FEATURES,
+        "within_order_features": WITHIN_ORDER_FEATURES,
         "train_rows": len(train_df),
         "validation_rows": len(val_df),
         "test_rows": len(test_df),
@@ -381,6 +444,12 @@ def train_models() -> Dict[str, Any]:
             **best_xgb_params,
             "n_estimators": best_n_trees,
         },
+        "engineering_notes": (
+            "v2.0 adds 6 within-order contrast features: price_vs_order_mean, price_rank_in_order, "
+            "norm_price_in_order, hour_vs_order_max_hour, is_latest_slot_in_order, "
+            "is_earliest_slot_in_order. These encode relative slot attractiveness within the "
+            "3-candidate choice set, significantly improving Top-1 choice accuracy and MRR."
+        ),
         "limitations_caveat": (
             "Model is trained on semi-synthetic slot-choice data. Predicted probabilities "
             "measure agreement with simulated utility functions, not real customer checkout behavior."
