@@ -35,15 +35,13 @@ profile_default/
 ipython_config.py
 
 # ---------- ML artifacts ----------
-# Keep the folder structure, but do not commit large generated files.
-ml/artifacts/*
-!ml/artifacts/.gitkeep
-
+# Commit small model artifacts so Vercel can load them at runtime.
+# The model pipeline is 86 KB — safe to version-control.
 ml/data/processed/*
 !ml/data/processed/.gitkeep
 
-# Model and preprocessor artifacts
-*.joblib
+# Large generated datasets — keep ignored
+# Model files are explicitly allowed via the exceptions below:
 *.pkl
 *.pickle
 *.sav

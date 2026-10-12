@@ -1,0 +1,92 @@
+{
+  "method": "SHAP TreeExplainer (sample N=1,000)",
+  "interpretation_disclaimer": "Feature importances represent model associations, not causal effects.",
+  "top_features": [
+    {
+      "feature": "is_earliest_slot_in_order",
+      "mean_absolute_shap": 0.3347
+    },
+    {
+      "feature": "is_latest_slot_in_order",
+      "mean_absolute_shap": 0.316
+    },
+    {
+      "feature": "hour_vs_order_max_hour",
+      "mean_absolute_shap": 0.2501
+    },
+    {
+      "feature": "slot_start_hour",
+      "mean_absolute_shap": 0.0249
+    },
+    {
+      "feature": "lead_time_hours",
+      "mean_absolute_shap": 0.022
+    },
+    {
+      "feature": "price_vs_order_mean",
+      "mean_absolute_shap": 0.0196
+    },
+    {
+      "feature": "product_category_Sports",
+      "mean_absolute_shap": 0.0017
+    },
+    {
+      "feature": "vehicle_type_ev van",
+      "mean_absolute_shap": 0.0014
+    },
+    {
+      "feature": "customer_region_North",
+      "mean_absolute_shap": 0.0013
+    },
+    {
+      "feature": "carrier_xpressbees",
+      "mean_absolute_shap": 0.0013
+    },
+    {
+      "feature": "vehicle_type_bike",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "carrier_fedex",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "product_category_Grocery",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "carrier_ekart",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "vehicle_type_ev bike",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "carrier_amazon logistics",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "weather_condition_Foggy",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "carrier_delhivery",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "price_vs_region_slot_median",
+      "mean_absolute_shap": 0.001
+    },
+    {
+      "feature": "base_shipping_cost",
+      "mean_absolute_shap": 0.001
+    }
+  ],
+  "lead_time_audit": {
+    "is_future_leakage": false,
+    "availability_at_checkout": "Available at checkout (order placement timestamp to slot start)",
+    "relationship_with_slot_start_hour": "lead_time_hours == 24 + slot_start_hour (correlation = 1.000)",
+    "explanation": "Because simulated orders have order_date normalized to midnight and delivery_date as day+1, lead_time_hours is an exact linear translation of slot_start_hour. Its large SHAP value reflects its direct role in the linear utility generation function and its perfect collinearity with slot window timing. Feature ablation demonstrated that removing lead_time_hours causes zero drop in Top-1 choice accuracy (<0.001 delta) because slot_start_hour contains identical information."
+  }
+}

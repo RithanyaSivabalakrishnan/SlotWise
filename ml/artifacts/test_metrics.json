@@ -1,0 +1,378 @@
+{
+  "evaluation_timestamp_utc": "2026-10-11T18:19:59.290076+00:00",
+  "dataset_split": "test",
+  "split_date_range": {
+    "min_order_date": "2025-05-31",
+    "max_order_date": "2025-12-31"
+  },
+  "sample_counts": {
+    "test_offers": 13518,
+    "test_orders": 4506,
+    "test_positives": 4506,
+    "candidates_per_order": 3
+  },
+  "row_level_metrics": {
+    "pr_auc": 0.7074,
+    "baseline_pr_auc": 0.3333333333333333,
+    "pr_auc_lift": 0.3741,
+    "roc_auc": 0.8443,
+    "brier_score": 0.1363,
+    "log_loss": 0.4333
+  },
+  "choice_set_metrics": {
+    "top1_accuracy": 0.739,
+    "top2_accuracy": 0.9383,
+    "mean_reciprocal_rank": 0.8592,
+    "choice_set_log_loss": 0.7141
+  },
+  "normalized_probabilities_sum_to_one": true,
+  "baselines_comparison": {
+    "uniform_random": {
+      "top1_accuracy": 0.3333,
+      "top2_accuracy": 0.6667,
+      "mean_reciprocal_rank": 0.6111,
+      "choice_set_log_loss": 1.0986,
+      "pr_auc": 0.3333333333333333,
+      "roc_auc": 0.5,
+      "brier_score": 0.2222
+    },
+    "always_lowest_price": {
+      "top1_accuracy": 0.4368,
+      "top2_accuracy": 0.8755,
+      "mean_reciprocal_rank": 0.6976
+    },
+    "always_highest_price": {
+      "top1_accuracy": 0.1101,
+      "top2_accuracy": 0.5939,
+      "mean_reciprocal_rank": 0.4874
+    },
+    "model_performance": {
+      "top1_accuracy": 0.739,
+      "top2_accuracy": 0.9383,
+      "mean_reciprocal_rank": 0.8592,
+      "choice_set_log_loss": 0.7141,
+      "pr_auc": 0.7074,
+      "roc_auc": 0.8443,
+      "brier_score": 0.1363
+    }
+  },
+  "threshold_metrics": {
+    "threshold_0_50": {
+      "threshold": 0.5,
+      "precision": 0.739,
+      "recall": 0.739,
+      "f1_score": 0.739,
+      "accuracy": 0.826,
+      "true_positives": 3330,
+      "false_positives": 1176,
+      "true_negatives": 7836,
+      "false_negatives": 1176,
+      "predicted_positive_rate": 0.3333
+    },
+    "threshold_prior_0_333": {
+      "threshold": 0.333,
+      "precision": 0.739,
+      "recall": 0.739,
+      "f1_score": 0.739,
+      "accuracy": 0.826,
+      "true_positives": 3330,
+      "false_positives": 1176,
+      "true_negatives": 7836,
+      "false_negatives": 1176,
+      "predicted_positive_rate": 0.3333
+    }
+  },
+  "calibration_curve_deciles": [
+    {
+      "mean_predicted_prob": 0.0555,
+      "fraction_positives": 0.0451
+    },
+    {
+      "mean_predicted_prob": 0.0681,
+      "fraction_positives": 0.074
+    },
+    {
+      "mean_predicted_prob": 0.0726,
+      "fraction_positives": 0.0607
+    },
+    {
+      "mean_predicted_prob": 0.1256,
+      "fraction_positives": 0.1322
+    },
+    {
+      "mean_predicted_prob": 0.2019,
+      "fraction_positives": 0.2061
+    },
+    {
+      "mean_predicted_prob": 0.2123,
+      "fraction_positives": 0.2117
+    },
+    {
+      "mean_predicted_prob": 0.3876,
+      "fraction_positives": 0.392
+    },
+    {
+      "mean_predicted_prob": 0.7161,
+      "fraction_positives": 0.7267
+    },
+    {
+      "mean_predicted_prob": 0.7258,
+      "fraction_positives": 0.7223
+    },
+    {
+      "mean_predicted_prob": 0.7775,
+      "fraction_positives": 0.7708
+    }
+  ],
+  "subgroup_stability_audits": {
+    "Temporal Period": [
+      {
+        "subgroup": "Early Test (2025-05-31 to 2025-09-16)",
+        "order_count": 2239,
+        "offer_count": 6717,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.6916,
+        "brier_score": 0.1402,
+        "top1_accuracy": 0.7293,
+        "mrr": 0.8539
+      },
+      {
+        "subgroup": "Late Test (2025-09-16 to 2025-12-31)",
+        "order_count": 2267,
+        "offer_count": 6801,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.7235,
+        "brier_score": 0.1325,
+        "top1_accuracy": 0.7486,
+        "mrr": 0.8645
+      }
+    ],
+    "Customer Region": [
+      {
+        "subgroup": "Central",
+        "order_count": 941,
+        "offer_count": 2823,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.7062,
+        "brier_score": 0.1337,
+        "top1_accuracy": 0.7428,
+        "mrr": 0.8643
+      },
+      {
+        "subgroup": "East",
+        "order_count": 887,
+        "offer_count": 2661,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.6992,
+        "brier_score": 0.1403,
+        "top1_accuracy": 0.7294,
+        "mrr": 0.8534
+      },
+      {
+        "subgroup": "North",
+        "order_count": 892,
+        "offer_count": 2676,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.6974,
+        "brier_score": 0.1421,
+        "top1_accuracy": 0.7231,
+        "mrr": 0.8498
+      },
+      {
+        "subgroup": "South",
+        "order_count": 884,
+        "offer_count": 2652,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.7166,
+        "brier_score": 0.135,
+        "top1_accuracy": 0.7421,
+        "mrr": 0.8607
+      },
+      {
+        "subgroup": "West",
+        "order_count": 902,
+        "offer_count": 2706,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.7224,
+        "brier_score": 0.1305,
+        "top1_accuracy": 0.7572,
+        "mrr": 0.8675
+      }
+    ],
+    "Shipping Mode": [
+      {
+        "subgroup": "Express",
+        "order_count": 1339,
+        "offer_count": 4017,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.7332,
+        "brier_score": 0.1287,
+        "top1_accuracy": 0.7618,
+        "mrr": 0.8697
+      },
+      {
+        "subgroup": "Same Day",
+        "order_count": 417,
+        "offer_count": 1251,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.6978,
+        "brier_score": 0.138,
+        "top1_accuracy": 0.7314,
+        "mrr": 0.8573
+      },
+      {
+        "subgroup": "Standard",
+        "order_count": 2750,
+        "offer_count": 8250,
+        "positive_rate": 0.3333,
+        "pr_auc": 0.6972,
+        "brier_score": 0.1397,
+        "top1_accuracy": 0.7291,
+        "mrr": 0.8544
+      }
+    ],
+    "Peak vs Off-Peak": [
+      {
+        "subgroup": "0",
+        "order_count": 4506,
+        "offer_count": 8386,
+        "positive_rate": 0.4423,
+        "pr_auc": 0.6778,
+        "brier_score": 0.178,
+        "top1_accuracy": null,
+        "mrr": null
+      },
+      {
+        "subgroup": "1",
+        "order_count": 4506,
+        "offer_count": 5132,
+        "positive_rate": 0.1553,
+        "pr_auc": 0.6565,
+        "brier_score": 0.0681,
+        "top1_accuracy": null,
+        "mrr": null
+      }
+    ],
+    "Slot Price Tercile": [
+      {
+        "subgroup": "Low Price",
+        "order_count": 1897,
+        "offer_count": 4506,
+        "positive_rate": 0.3833,
+        "pr_auc": 0.6769,
+        "brier_score": 0.1615,
+        "top1_accuracy": 0.7441,
+        "mrr": 0.8673
+      },
+      {
+        "subgroup": "Mid Price",
+        "order_count": 2447,
+        "offer_count": 4506,
+        "positive_rate": 0.3138,
+        "pr_auc": 0.7121,
+        "brier_score": 0.1281,
+        "top1_accuracy": 0.7928,
+        "mrr": 0.8909
+      },
+      {
+        "subgroup": "High Price",
+        "order_count": 1960,
+        "offer_count": 4506,
+        "positive_rate": 0.3029,
+        "pr_auc": 0.7291,
+        "brier_score": 0.1192,
+        "top1_accuracy": 0.778,
+        "mrr": 0.8805
+      }
+    ]
+  },
+  "lead_time_investigation": {
+    "is_future_leakage": false,
+    "availability_at_checkout": "Available at checkout (order placement timestamp to slot start)",
+    "relationship_with_slot_start_hour": "lead_time_hours == 24 + slot_start_hour (correlation = 1.000)",
+    "explanation": "Because simulated orders have order_date normalized to midnight and delivery_date as day+1, lead_time_hours is an exact linear translation of slot_start_hour. Its large SHAP value reflects its direct role in the linear utility generation function and its perfect collinearity with slot window timing. Feature ablation demonstrated that removing lead_time_hours causes zero drop in Top-1 choice accuracy (<0.001 delta) because slot_start_hour contains identical information."
+  },
+  "top_shap_features": [
+    {
+      "feature": "is_earliest_slot_in_order",
+      "mean_absolute_shap": 0.3347
+    },
+    {
+      "feature": "is_latest_slot_in_order",
+      "mean_absolute_shap": 0.316
+    },
+    {
+      "feature": "hour_vs_order_max_hour",
+      "mean_absolute_shap": 0.2501
+    },
+    {
+      "feature": "slot_start_hour",
+      "mean_absolute_shap": 0.0249
+    },
+    {
+      "feature": "lead_time_hours",
+      "mean_absolute_shap": 0.022
+    },
+    {
+      "feature": "price_vs_order_mean",
+      "mean_absolute_shap": 0.0196
+    },
+    {
+      "feature": "product_category_Sports",
+      "mean_absolute_shap": 0.0017
+    },
+    {
+      "feature": "vehicle_type_ev van",
+      "mean_absolute_shap": 0.0014
+    },
+    {
+      "feature": "customer_region_North",
+      "mean_absolute_shap": 0.0013
+    },
+    {
+      "feature": "carrier_xpressbees",
+      "mean_absolute_shap": 0.0013
+    },
+    {
+      "feature": "vehicle_type_bike",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "carrier_fedex",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "product_category_Grocery",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "carrier_ekart",
+      "mean_absolute_shap": 0.0012
+    },
+    {
+      "feature": "vehicle_type_ev bike",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "carrier_amazon logistics",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "weather_condition_Foggy",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "carrier_delhivery",
+      "mean_absolute_shap": 0.0011
+    },
+    {
+      "feature": "price_vs_region_slot_median",
+      "mean_absolute_shap": 0.001
+    },
+    {
+      "feature": "base_shipping_cost",
+      "mean_absolute_shap": 0.001
+    }
+  ],
+  "synthetic_data_limitation": "The test split contains semi-synthetic choice events derived from simulated utility functions. Evaluation metrics reflect model fidelity to the generating process, not verified human checkout behavior."
+}
