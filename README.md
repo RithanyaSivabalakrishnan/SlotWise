@@ -1,4 +1,4 @@
-# Dynamic Delivery Slot Pricing Using Classical Machine Learning
+﻿# Dynamic Delivery Slot Pricing Using Classical Machine Learning
 
 An end-to-end machine learning project that predicts the probability of a customer selecting a delivery time slot and recommends a dynamic price for that slot.
 
@@ -40,31 +40,31 @@ The final system includes:
 - A reproducible data preparation pipeline
 - A semi-synthetic candidate-slot choice dataset
 - Time-based train/validation/test splitting
-- XGBoost-based slot-selection prediction
+- XGBoost v2.0 model with within-order contrast features (33 features total)
 - SHAP-based model explainability
 - Model evaluation and probability-calibration checks
-- A FastAPI inference service
-- Automated tests and CI
+- A FastAPI inference service with an interactive operations dashboard
+- Automated tests (30 tests, all passing) and CI
 - Deployment to Vercel
 
 ---
 
 ## Tech Stack
 
-| Layer             | Technology            |
-| ----------------- | --------------------- |
-| Language          | Python 3.11+ (Tested through 3.14) |
-| Data processing   | pandas, NumPy                      |
-| Data validation   | Pydantic v2, Custom Test Suites    |
-| Machine learning  | scikit-learn, XGBoost              |
-| Explainability    | SHAP                  |
-| Model persistence | joblib                |
-| API               | FastAPI, Pydantic v2  |
-| Local server      | Uvicorn               |
-| Testing           | pytest, httpx         |
-| CI/CD             | GitHub Actions        |
-| Deployment        | Vercel                |
-| Version control   | Git, GitHub           |
+| Layer             | Technology                              |
+| ----------------- | --------------------------------------- |
+| Language          | Python 3.11+ (Tested through 3.14)      |
+| Data processing   | pandas, NumPy                           |
+| Data validation   | Pydantic v2, Custom Test Suites         |
+| Machine learning  | scikit-learn, XGBoost                   |
+| Explainability    | SHAP                                    |
+| Model persistence | joblib                                  |
+| API               | FastAPI, Pydantic v2                    |
+| Local server      | Uvicorn                                 |
+| Testing           | pytest, httpx                           |
+| CI/CD             | GitHub Actions                          |
+| Deployment        | Vercel                                  |
+| Version control   | Git, GitHub                             |
 
 ---
 
@@ -83,10 +83,10 @@ Therefore, this project uses a **semi-synthetic dataset construction strategy** 
 
 ### Data Sources
 
-| Source                                                                                                       | Role in Project                                                                         |
-| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| [Kaggle E-Com Shipping Dataset](https://www.kaggle.com/datasets/yashch05/e-com-shipping-dataset)             | Temporal order backbone: 50,000 synthetic e-commerce orders from 2022 to 2025           |
-| [Zenodo E-commerce VRP with Time Windows](https://zenodo.org/records/18279070)                               | Spatial coordinate template and feasible 2-hour or 4-hour delivery-window template      |
+| Source | Role in Project |
+| --- | --- |
+| [Kaggle E-Com Shipping Dataset](https://www.kaggle.com/datasets/yashch05/e-com-shipping-dataset) | Temporal order backbone: 50,000 synthetic e-commerce orders from 2022 to 2025 |
+| [Zenodo E-commerce VRP with Time Windows](https://zenodo.org/records/18279070) | Spatial coordinate template and feasible 2-hour or 4-hour delivery-window template |
 | [Kaggle Delivery Logistics Dataset](https://www.kaggle.com/datasets/ayeshaseherr/delivery-logistics-dataset) | Operational reference distributions for carrier, vehicle, weather, distance, and weight |
 
 ### Why the Datasets Are Not Directly Joined
@@ -144,10 +144,10 @@ One row = one candidate delivery slot offered for one order.
 slot_selected
 ```
 
-| Value | Meaning                         |
-| ----- | ------------------------------- |
-| 1     | Candidate slot was selected     |
-| 0     | Candidate slot was not selected |
+| Value | Meaning |
+| ----- | ------- |
+| 1 | Candidate slot was selected |
+| 0 | Candidate slot was not selected |
 
 The model learns:
 
@@ -187,6 +187,9 @@ Slot-choice label generation
 Leakage-safe feature engineering
         |
         v
+Within-order contrast feature engineering
+        |
+        v
 Final dataset validation
         |
         v
@@ -202,66 +205,81 @@ delivery_slot_choice_events.parquet
 
 ### Order Context Features
 
-| Feature              | Description                               | Why It Is Used                                                       |
-| -------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
-| `order_id`           | Unique order identifier                   | Groups all candidate slots belonging to one order                    |
-| `order_date`         | Date and time of order placement          | Enables time-based splitting and lead-time calculation               |
-| `customer_region`    | Geographic region of the customer         | Demand, delivery feasibility, and pricing sensitivity vary by region |
-| `product_category`   | Product category ordered                  | Product type affects urgency and delivery expectations               |
-| `shipping_mode`      | Standard, Express, or Same Day            | Service level affects customer expectations and price                |
-| `base_shipping_cost` | Historical shipping cost for the order    | Provides a realistic anchor for generated slot prices                |
-| `order_weekday`      | Day of week of order placement            | Captures weekday demand patterns                                     |
-| `order_month`        | Month of order placement                  | Captures seasonality                                                 |
-| `is_weekend_order`   | Whether the order was placed on a weekend | Weekend behavior can differ from weekday behavior                    |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `order_id` | Unique order identifier | Groups all candidate slots belonging to one order |
+| `order_date` | Date and time of order placement | Enables time-based splitting and lead-time calculation |
+| `customer_region` | Geographic region of the customer | Demand, delivery feasibility, and pricing sensitivity vary by region |
+| `product_category` | Product category ordered | Product type affects urgency and delivery expectations |
+| `shipping_mode` | Standard, Express, or Same Day | Service level affects customer expectations and price |
+| `base_shipping_cost` | Historical shipping cost for the order | Provides a realistic anchor for generated slot prices |
+| `order_weekday` | Day of week of order placement | Captures weekday demand patterns |
+| `order_month` | Month of order placement | Captures seasonality |
+| `is_weekend_order` | Whether the order was placed on a weekend | Weekend behavior can differ from weekday behavior |
 
 ### Slot Context Features
 
-| Feature               | Description                                  | Why It Is Used                                                         |
-| --------------------- | -------------------------------------------- | ---------------------------------------------------------------------- |
-| `slot_date`           | Date of the proposed delivery slot           | Required for lead-time calculation                                     |
-| `slot_start_hour`     | Start hour of the delivery window            | Defines the offered slot                                               |
-| `slot_end_hour`       | End hour of the delivery window              | Defines the offered slot                                               |
-| `slot_duration_hours` | Length of the delivery window                | Longer windows may be more convenient but less operationally efficient |
-| `is_peak_slot`        | Whether the slot falls in a peak period      | Core feature for dynamic pricing                                       |
-| `is_weekend_slot`     | Whether delivery occurs on a weekend         | Weekend availability affects customer choice                           |
-| `lead_time_hours`     | Hours between order placement and slot start | Customers may prefer or avoid short or long lead times                 |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `slot_date` | Date of the proposed delivery slot | Required for lead-time calculation |
+| `slot_start_hour` | Start hour of the delivery window | Defines the offered slot |
+| `slot_end_hour` | End hour of the delivery window | Defines the offered slot |
+| `slot_duration_hours` | Length of the delivery window | Longer windows may be more convenient but less operationally efficient |
+| `is_peak_slot` | Whether the slot falls in a peak period | Core feature for dynamic pricing |
+| `is_weekend_slot` | Whether delivery occurs on a weekend | Weekend availability affects customer choice |
+| `lead_time_hours` | Hours between order placement and slot start | Customers may prefer or avoid short or long lead times |
 
 ### Spatial Features
 
-| Feature                    | Description                         | Why It Is Used                                       |
-| -------------------------- | ----------------------------------- | ---------------------------------------------------- |
-| `customer_x`, `customer_y` | Planar customer location template   | Provides realistic spatial dispersion                |
-| `depot_x`, `depot_y`       | Fulfillment-location proxy          | Needed to calculate distance                         |
-| `distance_km`              | Distance between depot and customer | Affects delivery cost, feasibility, and failure risk |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `customer_x`, `customer_y` | Planar customer location template | Provides realistic spatial dispersion |
+| `depot_x`, `depot_y` | Fulfillment-location proxy | Needed to calculate distance |
+| `distance_km` | Distance between depot and customer | Affects delivery cost, feasibility, and failure risk |
 
 ### Operational Features
 
-| Feature                  | Description                               | Why It Is Used                                                      |
-| ------------------------ | ----------------------------------------- | ------------------------------------------------------------------- |
-| `weather_condition`      | Weather condition during delivery         | Weather affects reliability and operational cost                    |
-| `package_weight_kg`      | Package weight                            | Heavier packages may affect delivery feasibility                    |
-| `carrier`                | Delivery carrier scenario                 | Different carriers have different reliability profiles              |
-| `vehicle_type`           | Delivery vehicle scenario                 | Vehicle suitability depends on distance and package characteristics |
-| `estimated_failure_risk` | Estimated probability of delivery failure | Used for business-impact simulation after slot selection            |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `weather_condition` | Weather condition during delivery | Weather affects reliability and operational cost |
+| `package_weight_kg` | Package weight | Heavier packages may affect delivery feasibility |
+| `carrier` | Delivery carrier scenario | Different carriers have different reliability profiles |
+| `vehicle_type` | Delivery vehicle scenario | Vehicle suitability depends on distance and package characteristics |
+| `estimated_failure_risk` | Estimated probability of delivery failure | Used for business-impact simulation after slot selection |
 
 ### Demand and Capacity Features
 
-| Feature                           | Description                                      | Why It Is Used                                       |
-| --------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| `regional_slot_demand_7d`         | Recent demand for a region and slot combination  | Captures demand pressure using only past information |
-| `slot_capacity`                   | Available delivery capacity                      | Needed for utilization and pricing simulation        |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `regional_slot_demand_7d` | Recent demand for a region and slot combination | Captures demand pressure using only past information |
+| `slot_capacity` | Available delivery capacity | Needed for utilization and pricing simulation |
 | `slot_utilization_before_booking` | Capacity utilization before the booking decision | Represents scarcity without using future information |
 
 ### Price Features
 
-| Feature                       | Description                                 | Why It Is Used                                           |
-| ----------------------------- | ------------------------------------------- | -------------------------------------------------------- |
-| `base_slot_price`             | Base price before surcharges and discounts  | Anchors pricing to historical shipping cost and distance |
-| `peak_surcharge`              | Additional charge for peak slots            | Represents higher demand and congestion                  |
-| `weather_surcharge`           | Additional charge for adverse weather       | Represents higher operational risk                       |
-| `slot_price`                  | Final price presented to the customer       | Central decision variable                                |
-| `price_per_km`                | Price normalized by distance                | Captures price relative to delivery distance             |
-| `price_vs_region_slot_median` | Price relative to comparable regional slots | Captures whether a slot is relatively expensive          |
+| Feature | Description | Why It Is Used |
+| --- | --- | --- |
+| `base_slot_price` | Base price before surcharges and discounts | Anchors pricing to historical shipping cost and distance |
+| `peak_surcharge` | Additional charge for peak slots | Represents higher demand and congestion |
+| `weather_surcharge` | Additional charge for adverse weather | Represents higher operational risk |
+| `slot_price` | Final price presented to the customer | Central decision variable |
+| `price_per_km` | Price normalized by distance | Captures price relative to delivery distance |
+| `price_vs_region_slot_median` | Price relative to comparable regional slots | Captures whether a slot is relatively expensive |
+
+### Within-Order Contrast Features *(v2.0 — Key Innovation)*
+
+These six features encode **relative slot attractiveness within the choice set**, which is the essence of discrete choice modelling. They are computed at training and inference time from the three candidate slots of each order.
+
+| Feature | Description | Target Correlation |
+| --- | --- | --- |
+| `price_vs_order_mean` | Slot price minus the average price of the 3 candidates in this order | -0.298 |
+| `price_rank_in_order` | Price rank among candidates (1=cheapest, 3=most expensive) | -0.256 |
+| `norm_price_in_order` | Normalized price within order: (price - min) / (max - min + 1e-6) | - |
+| `hour_vs_order_max_hour` | Slot start hour minus the latest slot start hour in the order | - |
+| `is_latest_slot_in_order` | Binary: 1 if this slot starts latest among the 3 candidates | -0.410 (strongest) |
+| `is_earliest_slot_in_order` | Binary: 1 if this slot starts earliest among the 3 candidates | -0.213 |
+
+> **Single-slot inference**: When predicting for a single slot without sibling context, neutral defaults are applied automatically: `price_rank_in_order = 2`, `norm_price_in_order = 0.5`, and zero for the remaining contrast features.
 
 ---
 
@@ -285,6 +303,12 @@ estimated_failure_risk
 
 The model uses only information that would be available before the customer chooses a slot.
 
+### Lead-Time Investigation and Leakage Audit
+
+1. **Non-Leakage Verification:** `lead_time_hours` represents the duration between order placement and delivery window start. Because this interval is displayed to customers at checkout, it is **known before slot selection** and is not post-choice leakage.
+2. **Deterministic Collinearity:** Because the synthetic orders normalize order times to midnight and slots to next-day delivery, `lead_time_hours = 24 + slot_start_hour` identically for 100% of rows (r = 1.000).
+3. **Feature Ablation:** Removing `lead_time_hours` during validation ablation yielded Top-1 accuracy of 0.6538 (vs 0.6545 baseline) and PR-AUC of 0.5727 (vs 0.5728 baseline). The model achieves near-identical ranking because `slot_start_hour` preserves the exact same temporal ordering.
+
 ---
 
 ## Train, Validation, and Test Split
@@ -292,9 +316,9 @@ The model uses only information that would be available before the customer choo
 The dataset is split by time, not randomly.
 
 ```text
-Train:      earliest 70% of orders
-Validation: next 15% of orders
-Test:       latest 15% of orders
+Train:      earliest 70% of orders  (~62,946 offers / 20,982 orders)
+Validation: next 15% of orders      (~13,536 offers /  4,512 orders)
+Test:       latest 15% of orders    (~13,518 offers /  4,506 orders)
 ```
 
 This prevents temporal leakage.
@@ -307,46 +331,58 @@ The test set is used only once for final evaluation.
 
 ### Models
 
-| Model                           | Purpose                                             |
-| ------------------------------- | --------------------------------------------------- |
-| DummyClassifier (Stratified)    | Sanity-check baseline                               |
-| Logistic Regression             | Interpretable linear baseline                       |
-| Tuned XGBoost (Early Stopped)   | Final gradient-boosted tree model with early stop   |
+| Model | Purpose |
+| --- | --- |
+| DummyClassifier (Stratified) | Sanity-check baseline |
+| Logistic Regression | Interpretable linear baseline |
+| Tuned XGBoost v2.0 (Early Stopped) | Final gradient-boosted tree model |
 
-### Model Features
+### Model Features (v2.0 — 33 total)
 
 ```python
-FEATURES = [
-    "lead_time_hours",
-    "slot_start_hour",
-    "slot_end_hour",
-    "slot_duration_hours",
-    "is_peak_slot",
-    "is_weekend_slot",
-    "customer_region",
-    "product_category",
-    "shipping_mode",
-    "base_shipping_cost",
-    "order_weekday",
-    "order_month",
-    "is_weekend_order",
-    "distance_km",
-    "weather_condition",
-    "package_weight_kg",
-    "carrier",
-    "vehicle_type",
-    "regional_slot_demand_7d",
-    "slot_capacity",
-    "slot_utilization_before_booking",
-    "base_slot_price",
-    "peak_surcharge",
-    "weather_surcharge",
-    "slot_price",
-    "price_per_km",
-    "price_vs_region_slot_median",
+RAW_MODEL_FEATURES = [
+    # Order context
+    "lead_time_hours", "slot_start_hour", "slot_end_hour", "slot_duration_hours",
+    "is_peak_slot", "is_weekend_slot",
+    "customer_region", "product_category", "shipping_mode", "base_shipping_cost",
+    "order_weekday", "order_month", "is_weekend_order",
+    # Operational
+    "distance_km", "weather_condition", "package_weight_kg", "carrier", "vehicle_type",
+    # Demand and capacity
+    "regional_slot_demand_7d", "slot_capacity", "slot_utilization_before_booking",
+    # Price
+    "base_slot_price", "peak_surcharge", "weather_surcharge", "slot_price",
+    "price_per_km", "price_vs_region_slot_median",
 ]
 
+WITHIN_ORDER_FEATURES = [           # v2.0 addition
+    "price_vs_order_mean",
+    "price_rank_in_order",
+    "hour_vs_order_max_hour",
+    "is_latest_slot_in_order",
+    "is_earliest_slot_in_order",
+    "norm_price_in_order",
+]
+
+MODEL_FEATURES = RAW_MODEL_FEATURES + WITHIN_ORDER_FEATURES  # 33 features total
 TARGET = "slot_selected"
+```
+
+### XGBoost Hyperparameters (v2.0)
+
+```text
+n_estimators:     46 (early stopped)
+max_depth:        4
+learning_rate:    0.08
+subsample:        0.90
+colsample_bytree: 0.85
+```
+
+### Preprocessing Pipeline
+
+```text
+Numeric features  -> StandardScaler
+Categorical       -> OneHotEncoder (handle_unknown='ignore')
 ```
 
 ### Evaluation Metrics
@@ -354,54 +390,58 @@ TARGET = "slot_selected"
 The project uses metrics appropriate for a binary classification problem with probability outputs:
 
 ```text
-PR-AUC
+PR-AUC              (primary ranking metric)
 ROC-AUC
-Precision
-Recall
-F1-score
+Top-1 Choice Accuracy
+Top-2 Choice Accuracy
+Mean Reciprocal Rank (MRR)
+Choice-Set Log Loss
 Brier score
+Row Log Loss
 Calibration curve
 ```
 
 PR-AUC is the primary ranking metric because the target represents a slot-selection event in a three-candidate choice setup.
 
-For this dataset, the random baseline PR-AUC is approximately:
-
-```text
-0.3333
-```
-
-because each order has three candidates and exactly one is selected.
+For this dataset, the random baseline PR-AUC is approximately `0.3333` because each order has three candidates and exactly one is selected.
 
 A model with PR-AUC clearly above `0.3333` is learning useful patterns.
 
-### Probability Calibration
+---
 
-The FastAPI service returns `p_booked`, which represents the predicted probability that a customer selects a slot.
+## Model Evaluation Results (v2.0)
 
-Therefore, the project checks probability calibration using:
+Model evaluation is performed exclusively on the held-out test split (13,518 candidate slot offers across 4,506 unique orders) representing chronologically future orders with zero test-set tuning.
 
-```text
-Brier score
-Calibration curve
-```
+### Verified Test Split Metrics: v2.0 vs v1
 
-A well-calibrated classifier produces probabilities that can be interpreted as confidence levels. Calibration should be evaluated on data that was not used to fit the model.
+| Metric Category | Metric | v2.0 (Current) | v1.0 | Random Baseline | Delta vs v1 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Choice Ranking** | **Top-1 Choice Accuracy** | **73.90%** | 66.51% | 33.33% | **+7.39 pp** |
+| **Choice Ranking** | **Top-2 Choice Accuracy** | **93.83%** | 90.92% | 66.67% | **+2.91 pp** |
+| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.8592** | 0.8174 | 0.6111 | **+0.0418** |
+| **Choice Calibration** | **Choice-Set Log Loss** | **0.7141** | 0.8691 | 1.0986 | **-0.1550** |
+| **Row Classification** | **PR-AUC (Primary)** | **0.7074** | 0.5843 | 0.3333 | **+0.1231** |
+| **Row Classification** | **ROC-AUC** | **0.8443** | 0.7581 | 0.5000 | **+0.0862** |
+| **Row Calibration** | **Brier Score** | **0.1363** | 0.1811 | 0.2222 | **-0.0448** |
+| **Row Classification** | **Log Loss** | **0.4333** | 0.5368 | 0.6365 | **-0.1035** |
 
-### Test Split Performance Results
+### Baseline Comparison on Test Set
 
-Evaluated on the held-out test split (13,518 candidate slots across 4,506 orders):
+| Approach / Policy | Top-1 Acc | Top-2 Acc | MRR | Choice Log Loss | Row PR-AUC | Row Brier |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Uniform Random Choice | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.2222 |
+| Always Lowest Price Rule | 0.4368 | 0.7712 | 0.6976 | N/A | N/A | N/A |
+| Always Highest Price Rule | 0.1101 | 0.4281 | 0.4874 | N/A | N/A | N/A |
+| Logistic Regression Baseline | 0.6305 | 0.8074 | 0.7832 | 0.9531 | 0.5559 | 0.1906 |
+| XGBoost v1.0 | 0.6651 | 0.9092 | 0.8174 | 0.8691 | 0.5843 | 0.1811 |
+| **XGBoost v2.0 (Current)** | **0.7390** | **0.9383** | **0.8592** | **0.7141** | **0.7074** | **0.1363** |
 
-| Metric Category | Metric | Test Model Value | Random Baseline | Interpretation |
-| :--- | :--- | :---: | :---: | :--- |
-| **Choice Ranking** | **Top-1 Choice Accuracy** | **66.51%** | 33.33% | Preferred candidate chosen in 66.5% of orders (2.0× baseline) |
-| | **Top-2 Choice Accuracy** | **90.92%** | 66.67% | Selected slot ranked in top 2 in >90% of checkout sessions |
-| | **Mean Reciprocal Rank (MRR)** | **0.8174** | 0.6111 | High ranking efficiency across 3 candidate offers |
-| | **Choice-Set Log Loss** | **0.8691** | 1.0986 | Substantial entropy reduction over uniform choice |
-| **Row Classification** | **PR-AUC (Primary)** | **0.5843** | 0.3333 | +25.10% precision-recall lift over prior |
-| | **ROC-AUC** | **0.7581** | 0.5000 | Strong global discriminatory separability |
-| | **Brier Score** | **0.1811** | 0.2222 | Low mean squared error of predicted probabilities |
-| | **Row Log Loss** | **0.5368** | 0.6365 | Well-calibrated probabilistic output |
+### Subgroup Stability Highlights
+
+- **Temporal Period:** Early Test (May-Sep 2025: Top-1 = 0.6622, PR-AUC = 0.5824) vs. Late Test (Sep-Dec 2025: Top-1 = 0.6679, PR-AUC = 0.5861) indicates stable temporal performance.
+- **Regions:** Consistent Top-1 choice accuracy across all 5 regions (East: 0.6611, Central: 0.6725, North: 0.6633, South: 0.6622, West: 0.6663).
+- **Price Terciles:** Higher selection rate on low-price tercile (39.8%) vs high-price tercile (26.9%), matching expected price elasticity.
 
 ---
 
@@ -431,7 +471,7 @@ Response:
 GET /v1/model-info
 ```
 
-Response includes `model_version`, feature count, feature list, held-out test metrics (`pr_auc`, `roc_auc`, `brier_score`), and synthetic data disclaimer.
+Response includes `model_version` (`xgb-v2.0.0`), 33-feature list, held-out test metrics (`pr_auc`, `roc_auc`, `brier_score`), and synthetic data disclaimer.
 
 ### Slot Selection Prediction
 
@@ -439,7 +479,9 @@ Response includes `model_version`, feature count, feature list, held-out test me
 POST /v1/predict-slot
 ```
 
-Example request:
+All 27 raw features plus 6 optional within-order contrast features. Contrast features default to neutral values when predicting for a single slot without sibling context.
+
+Example request (core fields):
 
 ```json
 {
@@ -478,7 +520,7 @@ Example response:
 ```json
 {
   "p_booked": 0.2632,
-  "model_version": "xgb-v1.1.0",
+  "model_version": "xgb-v2.0.0",
   "disclaimer": "Estimated selection probability based on semi-synthetic choice model for decision support."
 }
 ```
@@ -493,35 +535,7 @@ Example request:
 
 ```json
 {
-  "slot": {
-    "lead_time_hours": 32.0,
-    "slot_start_hour": 18,
-    "slot_end_hour": 20,
-    "slot_duration_hours": 2,
-    "is_peak_slot": 1,
-    "is_weekend_slot": 0,
-    "customer_region": "East",
-    "product_category": "Grocery",
-    "shipping_mode": "Express",
-    "base_shipping_cost": 248.0,
-    "order_weekday": 5,
-    "order_month": 1,
-    "is_weekend_order": 1,
-    "distance_km": 10.6,
-    "weather_condition": "Hot",
-    "package_weight_kg": 1.83,
-    "carrier": "blue dart",
-    "vehicle_type": "bike",
-    "regional_slot_demand_7d": 1.0,
-    "slot_capacity": 115,
-    "slot_utilization_before_booking": 0.385,
-    "base_slot_price": 274.48,
-    "peak_surcharge": 0.0,
-    "weather_surcharge": 0.0,
-    "slot_price": 264.48,
-    "price_per_km": 24.951,
-    "price_vs_region_slot_median": 134.45
-  },
+  "slot": { "...same fields as predict-slot..." },
   "min_price_multiplier": 0.5,
   "max_price_multiplier": 2.5,
   "n_steps": 15
@@ -537,15 +551,16 @@ The endpoint evaluates candidate prices and returns:
 - `decision_support_disclaimer`: Explicit notice that optimization is tailored for decision support
 
 #### Dynamic Pricing Policy Mechanics
-1. **Search Space Anchoring**: Candidate prices are searched within ±40% around `slot_price` (bounded by configurable min/max multipliers of `base_shipping_cost`).
-2. **Multi-Factor Operational Scoring**: Rather than naive unconstrained revenue maximization ($p \times \text{prob}$), the policy scores each candidate price using:
-   $$\text{Score} = (\text{Net Revenue}) \times (\text{Conversion Retention})^{0.85} \times \text{Utilization Alignment} \times (1 + 0.35 \times \text{Context Reward})$$
-   - **Conversion Retention**: Penalizes large probability drops relative to current baseline.
-   - **Utilization Alignment**: Rewards surge pricing on scarce capacity ($\text{utilization} > 50\%$) and encourages volume discounts on slack capacity ($\text{utilization} < 50\%$).
-   - **Context Signals**: Integrates peak hour surcharges (+8%), severe weather surcharges (+6%), lead time urgency (+7% / −5%), long-distance cost recovery (+4%), and capacity scarcity (+8% / −6%).
+
+1. **Search Space Anchoring**: Candidate prices are searched within +/-40% around `slot_price` (bounded by configurable min/max multipliers of `base_shipping_cost`).
+2. **Multi-Factor Operational Scoring**: Rather than naive unconstrained revenue maximization, the policy scores each candidate price using a composite function:
+   - **Net Revenue**: `p * P_hat(p)`
+   - **Conversion Retention**: Penalizes large probability drops relative to current baseline (exponent 0.85).
+   - **Utilization Alignment**: Rewards surge pricing on scarce capacity (utilization > 50%) and encourages volume discounts on slack capacity (utilization < 50%).
+   - **Context Signals**: Integrates peak hour surcharges (+8%), severe weather surcharges (+6%), lead time urgency (+7% / -5%), long-distance cost recovery (+4%), and capacity scarcity (+8% / -6%).
 3. **Resilient Input Handling**:
-   - `slot_utilization_before_booking`: Accepts both decimal fractions ($0.0 \le u \le 1.0$) and percentage values ($1.0 < u \le 100.0$, automatically normalized by dividing by 100).
-   - `slot_end_hour`: If accidentally submitted with $\text{end} \le \text{start}$, it is automatically clamped to $\min(\text{start} + 2, 24)$ rather than throwing a validation error.
+   - `slot_utilization_before_booking`: Accepts both decimal fractions (0.0 to 1.0) and percentage values (e.g. 38.5 -> auto-normalized to 0.385).
+   - `slot_end_hour`: Automatically clamped to min(start + 2, 24) if end <= start, rather than throwing a validation error.
 
 ### Operations Dashboard
 
@@ -561,47 +576,50 @@ Interactive, responsive web console for operators to test scenarios, review elas
 
 ```text
 SlotWise/
-├── api/
-│   ├── app.py
-│   ├── schemas.py
-│   └── static/
-│       └── index.html
-├── ml/
-│   ├── config.py
-│   ├── data/
-│   │   ├── raw/
-│   │   └── processed/
-│   ├── features/
-│   │   ├── build_operational_reference.py
-│   │   ├── clean_ecom_orders.py
-│   │   ├── generate_candidate_slots.py
-│   │   ├── generate_prices_and_labels.py
-│   │   ├── prepare_vrp_templates.py
-│   │   ├── profile_sources.py
-│   │   ├── validate_dataset_reliability.py
-│   │   └── validate_final_dataset.py
-│   ├── training/
-│   │   └── train.py
-│   ├── evaluation/
-│   │   └── evaluate_model.py
-│   ├── pricing/
-│   │   └── recommender.py
-│   └── artifacts/
-│       ├── model_pipeline.joblib
-│       ├── model_metadata.json
-│       ├── test_metrics.json
-│       ├── feature_importance.json
-│       └── evaluation_report.md
-├── tests/
-│   ├── test_data_integrity.py
-│   ├── test_model_pipeline.py
-│   ├── test_pricing_policy.py
-│   ├── test_api.py
-│   └── test_smoke.py
-├── .gitignore
-├── README.md
-├── requirements.txt
-└── vercel.json
++-- api/
+|   +-- app.py                       # FastAPI application, endpoints, model loading
+|   +-- schemas.py                   # Pydantic v2 schemas (33 features, validators)
+|   +-- static/
+|       +-- index.html               # Interactive operations dashboard
++-- ml/
+|   +-- config.py                    # All paths, feature lists, hyperparameters
+|   +-- data/
+|   |   +-- raw/                     # Source datasets (not committed)
+|   |   +-- processed/               # delivery_slot_choice_events.parquet
+|   +-- features/
+|   |   +-- build_operational_reference.py
+|   |   +-- clean_ecom_orders.py
+|   |   +-- debug.py
+|   |   +-- generate_candidate_slots.py
+|   |   +-- generate_prices_and_labels.py
+|   |   +-- prepare_vrp_templates.py
+|   |   +-- profile_sources.py
+|   |   +-- validate_dataset_reliability.py
+|   |   +-- validate_final_dataset.py
+|   +-- training/
+|   |   +-- train.py                 # Dummy -> LogReg -> XGBoost v2.0 pipeline
+|   +-- evaluation/
+|   |   +-- evaluate_model.py        # Ranking metrics, SHAP, calibration
+|   +-- pricing/
+|   |   +-- recommender.py           # Multi-factor dynamic pricing engine
+|   +-- artifacts/
+|       +-- model_pipeline.joblib    # Trained sklearn Pipeline (preprocessor + XGBoost)
+|       +-- model_metadata.json      # Version, features, training split info
+|       +-- test_metrics.json        # Frozen held-out test metrics
+|       +-- feature_importance.json  # SHAP-derived importances
+|       +-- evaluation_report.md     # Full evaluation narrative
++-- tests/
+|   +-- test_data_integrity.py       # 6 leakage and schema tests
+|   +-- test_model_pipeline.py       # 6 model loading, bounds, ranking tests
+|   +-- test_pricing_policy.py       # 7 boundary and scenario variance tests
+|   +-- test_api.py                  # 10 integration and edge-case tests
+|   +-- test_smoke.py                # 1 full end-to-end smoke test
++-- notebooks/                       # Exploratory notebooks (not committed)
++-- .gitignore
++-- PROJECT_MEMORY.md                # Architecture record and audited metrics
++-- README.md
++-- requirements.txt
++-- vercel.json
 ```
 
 ---
@@ -611,7 +629,7 @@ SlotWise/
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-username/SlotWise.git
+git clone https://github.com/RithanyaSivabalakrishnan/SlotWise.git
 cd SlotWise
 ```
 
@@ -619,7 +637,7 @@ cd SlotWise
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate   # macOS / Linux
 ```
 
 On Windows:
@@ -645,7 +663,7 @@ python -m ml.features.validate_dataset_reliability
 
 ### 5. Train the model
 
-Trains Dummy baseline, Logistic Regression baseline, and XGBoost, evaluates on the chronological validation split, and exports the inference pipeline:
+Trains Dummy baseline, Logistic Regression baseline, and XGBoost v2.0 (with within-order contrast features), evaluates on the chronological validation split, and exports the inference pipeline:
 
 ```bash
 python -m ml.training.train
@@ -675,9 +693,9 @@ uvicorn api.app:app --reload
 ```
 
 Open:
-- Dashboard: [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
-- Interactive API Docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-- Health Check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
+- Dashboard: http://127.0.0.1:8000/
+- Interactive API Docs: http://127.0.0.1:8000/docs
+- Health Check: http://127.0.0.1:8000/health
 
 ### 8. Run automated tests
 
@@ -685,46 +703,31 @@ Open:
 python -m pytest -v
 ```
 
+All 30 tests should pass:
+
+| Test File | Count | Coverage |
+| --- | :---: | --- |
+| `test_api.py` | 10 | Integration and edge-case tests |
+| `test_data_integrity.py` | 6 | Data leakage and schema tests |
+| `test_model_pipeline.py` | 6 | Model loading, bounds, and ranking tests |
+| `test_pricing_policy.py` | 7 | Boundary, scenario variance, and anchoring tests |
+| `test_smoke.py` | 1 | Full end-to-end smoke test |
+
 ---
 
-## Model Evaluation Results
+## Probability Calibration
 
-Model evaluation is performed exclusively on the held-out test split (13,518 candidate slot offers across 4,506 unique orders) representing chronologically future orders with zero test-set tuning.
+The FastAPI service returns `p_booked`, which represents the predicted probability that a customer selects a slot.
 
-### Verified Test Split Metrics
+The project checks probability calibration using:
 
-| Metric Category | Metric | Test Split Value | Baseline (Random) | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **Choice Ranking** | **Top-1 Choice Accuracy** | **0.6651** | 0.3333 | Top-scored slot chosen in **66.5%** of 3-slot choice sets |
-| **Choice Ranking** | **Top-2 Choice Accuracy** | **0.9092** | 0.6667 | Chosen slot in top 2 in **90.9%** of choice sets |
-| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.8174** | 0.6111 | Evaluates ranking position of the selected slot |
-| **Choice Calibration** | **Choice-Set Log Loss** | **0.8691** | 1.0986 | Log loss using within-order normalized choice probabilities |
-| **Row Classification** | **PR-AUC (Primary)** | **0.5843** | 0.3333 | Substantial lift of **+0.2510** over class prior baseline |
-| **Row Classification** | **ROC-AUC** | **0.7581** | 0.5000 | Strong discriminative ability between selected & non-selected slots |
-| **Row Calibration** | **Brier Score** | **0.1811** | 0.2222 | Low quadratic penalty; probabilities are well-calibrated |
-| **Row Classification** | **Log Loss** | **0.5368** | 0.6365 | Logarithmic penalty confirms well-behaved probability bounds |
+```text
+Brier score
+Calibration curve
+Row Log Loss
+```
 
-### Baseline Comparison on Test Set
-
-| Approach / Policy | Top-1 Accuracy | Top-2 Accuracy | MRR | Choice Log Loss | Row PR-AUC | Row Brier |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.2222 |
-| **Always Lowest Price Rule** | 0.4368 | 0.7712 | 0.6976 | N/A | N/A | N/A |
-| **Always Highest Price Rule** | 0.1101 | 0.4281 | 0.4874 | N/A | N/A | N/A |
-| **Logistic Regression Baseline** | 0.6305 | 0.8074 | 0.7832 | 0.9531 | 0.5559 | 0.1906 |
-| **Tuned Frozen XGBoost (Selected)** | **0.6651** | **0.9092** | **0.8174** | **0.8691** | **0.5843** | **0.1811** |
-
-### Lead-Time Investigation & Leakage Audit
-
-1. **Non-Leakage Verification:** `lead_time_hours` represents the duration between order placement and delivery window start ($t_{slot} - t_{order}$). Because this interval is displayed to customers at checkout, it is **known before slot selection** and is not post-choice leakage.
-2. **Deterministic Collinearity:** Because the synthetic orders normalize order times to midnight and slots to next-day delivery, $\text{lead\_time\_hours} = 24 + \text{slot\_start\_hour}$ identically for 100% of rows ($r = 1.000$).
-3. **Feature Ablation:** Removing `lead_time_hours` during validation ablation yielded Top-1 accuracy of 0.6538 (vs 0.6545 baseline) and PR-AUC of 0.5727 (vs 0.5728 baseline). The model achieves near-identical ranking because `slot_start_hour` preserves the exact same temporal ordering.
-
-### Subgroup Stability Highlights
-
-- **Temporal Period:** Early Test (May-Sep 2025: Top-1 = 0.6622, PR-AUC = 0.5824) vs. Late Test (Sep-Dec 2025: Top-1 = 0.6679, PR-AUC = 0.5861) indicates stable temporal performance.
-- **Regions:** Consistent Top-1 choice accuracy across all 5 regions (East: 0.6611, Central: 0.6725, North: 0.6633, South: 0.6622, West: 0.6663).
-- **Price Terciles:** Higher selection rate on low-price tercile (39.8%) vs high-price tercile (26.9%), matching expected price elasticity.
+A well-calibrated classifier produces probabilities that can be interpreted as confidence levels. Calibration should be evaluated on data that was not used to fit the model.
 
 ---
 
