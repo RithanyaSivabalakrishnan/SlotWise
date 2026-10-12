@@ -3,13 +3,7 @@
   "builds": [
     {
       "src": "api/app.py",
-      "use": "@vercel/python",
-      "config": {
-        "includeFiles": [
-          "ml/**",
-          "api/**"
-        ]
-      }
+      "use": "@vercel/python"
     }
   ],
   "routes": [
