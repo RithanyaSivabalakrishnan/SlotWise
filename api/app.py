@@ -50,40 +50,42 @@ ml_state: Dict[str, Any] = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load machine learning artifacts once at startup."""
+    """Load machine learning artifacts once at startup with explicit error capture."""
     logger.info("Initializing SlotWise ML inference service...")
+    
+    try:
+        # 1. Debug prints to see exactly what Vercel sees at startup
+        logger.info(f"Current Working Directory: {Path.cwd()}")
+        logger.info(f"Pipeline Path Var: {MODEL_PIPELINE_FILE} (Exists: {MODEL_PIPELINE_FILE.exists()})")
 
-    # Load Pipeline
-    if MODEL_PIPELINE_FILE.exists():
-        try:
+        # 2. Load Pipeline Safely
+        if MODEL_PIPELINE_FILE.exists():
             ml_state["pipeline"] = joblib.load(MODEL_PIPELINE_FILE)
             ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"])
-            logger.info(f"Loaded trained pipeline from {MODEL_PIPELINE_FILE}")
-        except Exception as e:
-            logger.error(f"Failed to load model pipeline: {e}")
-    else:
-        logger.warning(f"Model pipeline not found at {MODEL_PIPELINE_FILE}")
+            logger.info("Successfully loaded trained pipeline.")
+        else:
+            logger.warning(f"CRITICAL: Model pipeline not found at {MODEL_PIPELINE_FILE}")
 
-    # Load Metadata
-    if MODEL_METADATA_FILE.exists():
-        try:
+        # 3. Load Metadata Safely
+        if MODEL_METADATA_FILE.exists():
             with open(MODEL_METADATA_FILE, "r") as f:
                 ml_state["metadata"] = json.load(f)
             logger.info("Loaded model metadata.")
-        except Exception as e:
-            logger.error(f"Failed to load model metadata: {e}")
 
-    # Load Test Metrics
-    if TEST_METRICS_FILE.exists():
-        try:
+        # 4. Load Test Metrics Safely
+        if TEST_METRICS_FILE.exists():
             with open(TEST_METRICS_FILE, "r") as f:
                 ml_state["test_metrics"] = json.load(f)
             logger.info("Loaded test evaluation metrics.")
-        except Exception as e:
-            logger.error(f"Failed to load test metrics: {e}")
+
+    except Exception as startup_error:
+        # This catches the fatal crash, logs the exact trace, and prevents the app from crashing out with code 1
+        logger.error("!!! FATAL STARTUP EXCEPTION CAUGHT !!!", exc_info=True)
+        logger.error(f"Error Details: {str(startup_error)}")
 
     yield
     logger.info("Shutting down SlotWise ML inference service.")
+
 
 
 app = FastAPI(
