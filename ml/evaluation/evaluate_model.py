@@ -354,7 +354,7 @@ def evaluate_test_set() -> Dict[str, Any]:
     }
 
     # Save metrics JSON
-    with open(TEST_METRICS_FILE, "w") as f:
+    with open(TEST_METRICS_FILE, "w", encoding="utf-8") as f:
         json.dump(metrics_payload, f, indent=2)
     print(f"\nMachine-readable metrics saved to {TEST_METRICS_FILE}")
 
@@ -365,7 +365,7 @@ def evaluate_test_set() -> Dict[str, Any]:
         "top_features": shap_summary,
         "lead_time_audit": lead_time_audit,
     }
-    with open(FEATURE_IMPORTANCE_FILE, "w") as f:
+    with open(FEATURE_IMPORTANCE_FILE, "w", encoding="utf-8") as f:
         json.dump(feature_importance_payload, f, indent=2)
     print(f"Feature importance saved to {FEATURE_IMPORTANCE_FILE}")
 

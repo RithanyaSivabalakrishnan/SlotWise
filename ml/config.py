@@ -5,8 +5,11 @@ DATA_RAW = ROOT / "ml" / "data" / "raw"
 DATA_PROCESSED = ROOT / "ml" / "data" / "processed"
 ARTIFACTS = ROOT / "ml" / "artifacts"
 
-DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
-ARTIFACTS.mkdir(parents=True, exist_ok=True)
+try:
+    DATA_PROCESSED.mkdir(parents=True, exist_ok=True)
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 
 RANDOM_SEED = 42
 

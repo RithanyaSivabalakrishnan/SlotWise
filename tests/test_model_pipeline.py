@@ -56,7 +56,7 @@ def test_model_metadata_exists():
     """Verify model metadata artifact exists and records essential fields."""
     assert MODEL_METADATA_FILE.exists()
     import json
-    with open(MODEL_METADATA_FILE, "r") as f:
+    with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
         meta = json.load(f)
     assert "model_version" in meta
     assert "features" in meta

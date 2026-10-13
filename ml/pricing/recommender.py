@@ -184,6 +184,9 @@ class SlotPriceRecommender:
         region_median_offset = float(slot_data.get("price_vs_region_slot_median", 0.0))
         implicit_median = current_price - region_median_offset
 
+        order_mean_offset = float(slot_data.get("price_vs_order_mean", 0.0))
+        implicit_order_mean = current_price - order_mean_offset
+
         records = []
         base_record = dict(slot_data)
         for p in candidate_prices:
@@ -191,6 +194,7 @@ class SlotPriceRecommender:
             row["slot_price"] = p
             row["price_per_km"] = round(p / distance_km, 3)
             row["price_vs_region_slot_median"] = round(p - implicit_median, 2)
+            row["price_vs_order_mean"] = round(p - implicit_order_mean, 2)
             records.append(row)
 
         eval_df = pd.DataFrame(records)

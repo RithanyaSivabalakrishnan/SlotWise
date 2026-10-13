@@ -132,7 +132,7 @@ class PriceRecommendationRequest(BaseModel):
     slot: SlotPredictionRequest
     min_price_multiplier: Optional[float] = Field(default=0.5, ge=0.1, le=2.0)
     max_price_multiplier: Optional[float] = Field(default=2.5, ge=1.0, le=5.0)
-    n_steps: Optional[int] = Field(default=15, ge=5, le=50)
+    n_steps: Optional[int] = Field(default=16, ge=5, le=50)
 
 
 class PriceRecommendationResponse(BaseModel):

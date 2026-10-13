@@ -456,7 +456,7 @@ def train_models() -> Dict[str, Any]:
         ),
     }
 
-    with open(MODEL_METADATA_FILE, "w") as f:
+    with open(MODEL_METADATA_FILE, "w", encoding="utf-8") as f:
         json.dump(model_metadata, f, indent=2)
     print(f"Model metadata successfully saved to {MODEL_METADATA_FILE}")
 

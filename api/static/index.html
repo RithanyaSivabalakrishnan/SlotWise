@@ -665,7 +665,7 @@
       <div class="nav-actions">
         <div class="status-badge" id="system-status-badge">
           <span class="status-dot"></span>
-          <span id="model-version-display">Model Live (xgb-v1.1.0)</span>
+          <span id="model-version-display">Model Live (xgb-v2.0.0)</span>
         </div>
         <a href="/docs" target="_blank" class="nav-link">Interactive API Docs</a>
         <a href="/health" target="_blank" class="nav-link">Health</a>
@@ -791,9 +791,9 @@
           <h2 id="form-heading" class="panel-title">Slot &amp; Order Parameters</h2>
           <div class="preset-selector">
             <span style="color: var(--text-muted); font-size: 0.75rem;">Presets:</span>
-            <button type="button" class="preset-btn active" onclick="loadPreset('peak')">Peak Metro</button>
-            <button type="button" class="preset-btn" onclick="loadPreset('offpeak')">Off-Peak</button>
-            <button type="button" class="preset-btn" onclick="loadPreset('weather')">Storm Rush</button>
+            <button type="button" class="preset-btn active" data-preset="peak" onclick="loadPreset('peak', event)">Peak Metro</button>
+            <button type="button" class="preset-btn" data-preset="offpeak" onclick="loadPreset('offpeak', event)">Off-Peak</button>
+            <button type="button" class="preset-btn" data-preset="weather" onclick="loadPreset('weather', event)">Storm Rush</button>
           </div>
         </div>
 
@@ -1030,15 +1030,17 @@
       }
     };
 
-    function loadPreset(name) {
+    function loadPreset(name, evt) {
       document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
-      event.target.classList.add('active');
+      const target = (evt && evt.target) ? evt.target : document.querySelector(`.preset-btn[data-preset="${name}"]`);
+      if (target) target.classList.add('active');
       const p = presets[name];
       if (!p) return;
       for (const [key, val] of Object.entries(p)) {
         const el = document.getElementById(key);
         if (el) el.value = val;
       }
+      executeRecommendation();
     }
 
     function gatherFormData() {
@@ -1114,6 +1116,21 @@
       box.textContent = '';
     }
 
+    function formatApiError(err) {
+      if (!err) return 'Operation failed';
+      if (typeof err === 'string') return err;
+      if (err.detail) {
+        if (Array.isArray(err.detail)) {
+          return err.detail.map(e => {
+            const loc = Array.isArray(e.loc) ? e.loc.slice(1).join(' → ') : '';
+            return loc ? `${loc}: ${e.msg}` : e.msg;
+          }).join(' | ');
+        }
+        return String(err.detail);
+      }
+      return err.message || 'Operation failed';
+    }
+
     async function executePrediction() {
       clearError();
       const payload = gatherFormData();
@@ -1124,8 +1141,8 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.detail || 'Prediction failed');
+          const err = await res.json().catch(() => ({}));
+          throw new Error(formatApiError(err));
         }
         const data = await res.json();
         document.getElementById('res-rec-price').textContent = '$' + payload.slot_price.toFixed(2);
@@ -1152,20 +1169,8 @@
           body: JSON.stringify({ slot: slotData })
         });
         if (!res.ok) {
-          const err = await res.json();
-          // Pydantic 422 returns detail as an array of {msg, loc} objects
-          let msg = 'Recommendation failed';
-          if (err.detail) {
-            if (Array.isArray(err.detail)) {
-              msg = err.detail.map(e => {
-                const loc = Array.isArray(e.loc) ? e.loc.slice(1).join(' → ') : '';
-                return loc ? `${loc}: ${e.msg}` : e.msg;
-              }).join(' | ');
-            } else {
-              msg = String(err.detail);
-            }
-          }
-          throw new Error(msg);
+          const err = await res.json().catch(() => ({}));
+          throw new Error(formatApiError(err));
         }
         const data = await res.json();
 

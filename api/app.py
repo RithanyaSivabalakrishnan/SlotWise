@@ -48,6 +48,33 @@ ml_state: Dict[str, Any] = {
 }
 
 
+def ensure_artifacts_loaded():
+    """Ensure artifacts are loaded, supporting both standard uvicorn and serverless runtimes."""
+    if ml_state["pipeline"] is None and MODEL_PIPELINE_FILE.exists():
+        try:
+            ml_state["pipeline"] = joblib.load(MODEL_PIPELINE_FILE)
+            ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"])
+            logger.info("Successfully loaded trained pipeline via ensure_artifacts_loaded.")
+        except Exception as e:
+            logger.error(f"Error loading pipeline: {e}")
+
+    if not ml_state["metadata"] and MODEL_METADATA_FILE.exists():
+        try:
+            with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
+                ml_state["metadata"] = json.load(f)
+            logger.info("Loaded model metadata via ensure_artifacts_loaded.")
+        except Exception as e:
+            logger.warning(f"Error loading metadata: {e}")
+
+    if not ml_state["test_metrics"] and TEST_METRICS_FILE.exists():
+        try:
+            with open(TEST_METRICS_FILE, "r", encoding="utf-8") as f:
+                ml_state["test_metrics"] = json.load(f)
+            logger.info("Loaded test metrics via ensure_artifacts_loaded.")
+        except Exception as e:
+            logger.warning(f"Error loading test metrics: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load machine learning artifacts once at startup with explicit error capture."""
@@ -68,13 +95,13 @@ async def lifespan(app: FastAPI):
 
         # 3. Load Metadata Safely
         if MODEL_METADATA_FILE.exists():
-            with open(MODEL_METADATA_FILE, "r") as f:
+            with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
                 ml_state["metadata"] = json.load(f)
             logger.info("Loaded model metadata.")
 
         # 4. Load Test Metrics Safely
         if TEST_METRICS_FILE.exists():
-            with open(TEST_METRICS_FILE, "r") as f:
+            with open(TEST_METRICS_FILE, "r", encoding="utf-8") as f:
                 ml_state["test_metrics"] = json.load(f)
             logger.info("Loaded test evaluation metrics.")
 
@@ -103,6 +130,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+static_dir = Path(__file__).resolve().parent / "static"
+if static_dir.exists():
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 async def health_check():
@@ -117,6 +148,7 @@ async def health_check():
 @app.get("/v1/model-info", response_model=ModelInfoResponse, tags=["Model"])
 async def get_model_info():
     """Retrieve active model architecture, metadata, and held-out test metrics."""
+    ensure_artifacts_loaded()
     if ml_state["pipeline"] is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -142,7 +174,7 @@ async def get_model_info():
     test_metrics = ml_state.get("test_metrics", {})
 
     return ModelInfoResponse(
-        model_version=metadata.get("model_version", "xgb-v1.0.0"),
+        model_version=metadata.get("model_version", "xgb-v2.0.0"),
         winning_model=metadata.get("winning_model", "XGBoost"),
         is_calibrated=metadata.get("is_calibrated", False),
         feature_count=len(MODEL_FEATURES),
@@ -176,6 +208,7 @@ async def predict_slot(request: SlotPredictionRequest):
     Predict the probability that a customer chooses this specific candidate delivery slot.
     Returns estimated probability p_booked between 0.0 and 1.0.
     """
+    ensure_artifacts_loaded()
     if ml_state["pipeline"] is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -188,7 +221,7 @@ async def predict_slot(request: SlotPredictionRequest):
         probabilities = ml_state["pipeline"].predict_proba(df_input)[:, 1]
         p_booked = round(float(probabilities[0]), 4)
 
-        model_version = ml_state["metadata"].get("model_version", "xgb-v1.0.0")
+        model_version = ml_state["metadata"].get("model_version", "xgb-v2.0.0")
 
         return SlotPredictionResponse(
             p_booked=p_booked,
@@ -209,6 +242,7 @@ async def recommend_price(request: PriceRecommendationRequest):
     Recommend a transparent dynamic slot price by evaluating candidate prices across a bounded range.
     Balances expected shipping revenue with pre-booking slot utilization.
     """
+    ensure_artifacts_loaded()
     if ml_state["recommender"] is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -219,12 +253,12 @@ async def recommend_price(request: PriceRecommendationRequest):
         policy_config = PricingPolicyConfig(
             min_price_multiplier=request.min_price_multiplier or 0.5,
             max_price_multiplier=request.max_price_multiplier or 2.5,
-            n_steps=request.n_steps or 15,
+            n_steps=request.n_steps or 16,
         )
 
         slot_data = request.slot.to_model_features()
         res = ml_state["recommender"].recommend_price(slot_data, policy_config)
-        model_version = ml_state["metadata"].get("model_version", "xgb-v1.0.0")
+        model_version = ml_state["metadata"].get("model_version", "xgb-v2.0.0")
 
         return PriceRecommendationResponse(
             recommended_price=res.recommended_price,

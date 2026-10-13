@@ -173,3 +173,54 @@ def test_validation_error_structured_detail(client, valid_slot_payload):
     assert isinstance(data["detail"], list)
     assert any("base_shipping_cost" in str(err.get("loc", [])) for err in data["detail"])
 
+
+def test_static_mount_accessible(client):
+    """GET /static/index.html should be served via mounted static directory."""
+    resp = client.get("/static/index.html")
+    assert resp.status_code == 200
+    assert "SlotWise" in resp.text
+
+
+def test_ensure_artifacts_loaded_resilience():
+    """Verify ensure_artifacts_loaded loads model pipeline even if ml_state was empty."""
+    from api.app import ensure_artifacts_loaded, ml_state
+    ensure_artifacts_loaded()
+    assert ml_state["pipeline"] is not None
+    assert ml_state["recommender"] is not None
+
+
+def test_presets_end_to_end(client):
+    """Verify all 3 dashboard presets run successfully against predict and recommend endpoints."""
+    presets = {
+        "peak": {
+            "slot_price": 264.48, "base_shipping_cost": 248.0, "slot_start_hour": 18,
+            "slot_end_hour": 20, "is_peak_slot": 1, "lead_time_hours": 32.0,
+            "distance_km": 10.6, "slot_utilization_before_booking": 0.385, "slot_capacity": 115,
+            "customer_region": "East", "weather_condition": "Hot", "shipping_mode": "Express",
+            "carrier": "blue dart", "base_slot_price": 256.48, "price_per_km": 24.95,
+        },
+        "offpeak": {
+            "slot_price": 155.0, "base_shipping_cost": 160.0, "slot_start_hour": 10,
+            "slot_end_hour": 14, "is_peak_slot": 0, "lead_time_hours": 48.0,
+            "distance_km": 15.2, "slot_utilization_before_booking": 0.22, "slot_capacity": 120,
+            "customer_region": "Central", "weather_condition": "Clear", "shipping_mode": "Standard",
+            "carrier": "delhivery", "base_slot_price": 172.16, "price_per_km": 10.20,
+        },
+        "weather": {
+            "slot_price": 210.0, "base_shipping_cost": 180.0, "slot_start_hour": 19,
+            "slot_end_hour": 21, "is_peak_slot": 1, "lead_time_hours": 24.0,
+            "distance_km": 22.5, "slot_utilization_before_booking": 0.78, "slot_capacity": 90,
+            "customer_region": "North", "weather_condition": "Stormy", "shipping_mode": "Express",
+            "carrier": "amazon logistics", "base_slot_price": 198.0, "price_per_km": 9.33,
+        },
+    }
+
+    for name, payload in presets.items():
+        res_p = client.post("/v1/predict-slot", json=payload)
+        assert res_p.status_code == 200, f"Preset {name} prediction failed: {res_p.text}"
+        assert 0.0 <= res_p.json()["p_booked"] <= 1.0
+
+        res_r = client.post("/v1/recommend-price", json={"slot": payload})
+        assert res_r.status_code == 200, f"Preset {name} recommendation failed: {res_r.text}"
+        assert res_r.json()["recommended_price"] > 0
+
