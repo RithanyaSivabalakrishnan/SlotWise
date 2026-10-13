@@ -232,6 +232,99 @@
       border: 1px solid #a7f3d0;
     }
 
+    .badge-neutral {
+      background-color: #f1f5f9;
+      color: var(--text-muted);
+      border: 1px solid var(--border-subtle);
+    }
+
+    /* Metrics Audit Details Collapsible */
+    .metrics-details {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      margin-top: -0.85rem;
+      margin-bottom: 1.75rem;
+      padding: 0.75rem 1.25rem;
+      font-size: 0.8125rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .metrics-details summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--accent-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .metrics-details summary:hover {
+      color: var(--accent-primary-hover);
+    }
+
+    .metrics-details-content {
+      margin-top: 1rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--border-subtle);
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 880px) {
+      .metrics-details-content {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .metrics-subtable {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.775rem;
+    }
+
+    .metrics-subtable th {
+      text-align: left;
+      padding: 5px 8px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-subtle);
+      font-weight: 600;
+      background-color: var(--bg-surface-subtle);
+    }
+
+    .metrics-subtable td {
+      padding: 5px 8px;
+      border-bottom: 1px solid #f1f5f9;
+      color: var(--text-main);
+    }
+
+    .metrics-subtable tr.active-model-row {
+      background-color: #f0fdf4;
+      font-weight: 600;
+    }
+
+    .audit-stats-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      font-size: 0.785rem;
+      color: var(--text-main);
+    }
+
+    .audit-stats-list li {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+      border-bottom: 1px dashed var(--border-subtle);
+    }
+
+    .audit-stats-list li span:first-child {
+      color: var(--text-muted);
+    }
+
     /* Operations Workspace */
     .workspace-grid {
       display: grid;
@@ -597,30 +690,95 @@
       <div class="metric-card">
         <div class="metric-label">Choice Top-1 Accuracy</div>
         <div class="metric-value">
-          <span>66.5%</span>
-          <span class="metric-badge badge-positive">+33.2% Lift</span>
+          <span id="metric-top1-val">73.9%</span>
+          <span class="metric-badge badge-positive" id="metric-top1-lift">+40.6% Lift</span>
         </div>
-        <div class="metric-sub">Top-2: 90.9% | MRR: 0.8174 · 2× random chance in 3-choice set</div>
+        <div class="metric-sub" id="metric-top1-sub">Top-2: 93.8% | MRR: 0.8592 · 2.2× random chance in 3-choice set</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Test ROC-AUC (Discrimination)</div>
         <div class="metric-value">
-          <span>75.8%</span>
-          <span class="metric-badge badge-positive">+25.8% Lift</span>
+          <span id="metric-roc-val">84.4%</span>
+          <span class="metric-badge badge-positive" id="metric-roc-lift">+34.4% Lift</span>
         </div>
-        <div class="metric-sub">PR-AUC 0.5843 vs 0.3333 random baseline (+75.3%)</div>
+        <div class="metric-sub" id="metric-roc-sub">PR-AUC 0.7074 vs 0.3333 random baseline (+112.2%)</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Test Brier Score</div>
-        <div class="metric-value">0.1811</div>
-        <div class="metric-sub">Choice Log Loss: 0.8691 · Near empirical ceiling for synthetic data</div>
+        <div class="metric-value" id="metric-brier-val">0.1363</div>
+        <div class="metric-sub" id="metric-brier-sub">Choice Log Loss: 0.7141 · Near empirical ceiling for synthetic data</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Model Architecture</div>
-        <div class="metric-value" style="font-size: 1.25rem;">XGBoost (Early Stopped)</div>
-        <div class="metric-sub">Leakage-free time split · Semi-synthetic dataset</div>
+        <div class="metric-value" style="font-size: 1.15rem;" id="metric-arch-val" title="Tuned XGBoost v2 (Early Stopped, Within-Order Features)">Tuned XGBoost v2</div>
+        <div class="metric-sub" id="metric-arch-sub">Leakage-free time split · 33 features</div>
       </div>
     </section>
+
+    <!-- Expandable Validation & Audit Breakdown -->
+    <details class="metrics-details" id="metrics-audit-details">
+      <summary>
+        <span>📊 <strong>Held-Out Test Set Metrics &amp; Baselines Comparison</strong> (<span id="summary-sample-counts">13,518 offers across 4,506 test orders</span>)</span>
+        <span style="font-size: 0.75rem; color: var(--text-muted);" id="summary-timestamp">Evaluated on test split</span>
+      </summary>
+      <div class="metrics-details-content">
+        <div>
+          <h4 style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-bottom: 0.5rem;">Benchmark Policy Comparison</h4>
+          <table class="metrics-subtable">
+            <thead>
+              <tr>
+                <th>Decision Policy</th>
+                <th>Top-1 Acc</th>
+                <th>Top-2 Acc</th>
+                <th>MRR</th>
+                <th>PR-AUC</th>
+              </tr>
+            </thead>
+            <tbody id="baselines-tbody">
+              <tr class="active-model-row">
+                <td>🎯 Tuned Model (Active)</td>
+                <td id="base-model-top1">73.9%</td>
+                <td id="base-model-top2">93.8%</td>
+                <td id="base-model-mrr">0.8592</td>
+                <td id="base-model-prauc">0.7074</td>
+              </tr>
+              <tr>
+                <td>🎲 Uniform Random</td>
+                <td id="base-rand-top1">33.3%</td>
+                <td id="base-rand-top2">66.7%</td>
+                <td id="base-rand-mrr">0.6111</td>
+                <td id="base-rand-prauc">0.3333</td>
+              </tr>
+              <tr>
+                <td>💲 Always Lowest Price</td>
+                <td id="base-low-top1">43.7%</td>
+                <td id="base-low-top2">87.6%</td>
+                <td id="base-low-mrr">0.6976</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>🏷️ Always Highest Price</td>
+                <td id="base-high-top1">11.0%</td>
+                <td id="base-high-top2">59.4%</td>
+                <td id="base-high-mrr">0.4874</td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h4 style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-bottom: 0.5rem;">Test Split Audit Details</h4>
+          <ul class="audit-stats-list">
+            <li><span>Dataset Split:</span> <strong id="audit-split-name">Chronological Test</strong></li>
+            <li><span>Date Range:</span> <span id="audit-date-range">2025-05-31 to 2025-12-31</span></li>
+            <li><span>Test Orders / Offers:</span> <span id="audit-orders-offers">4,506 orders / 13,518 offers</span></li>
+            <li><span>Choice Set Log Loss:</span> <span id="audit-choice-log-loss">0.7141</span></li>
+            <li><span>PR-AUC Lift (over prior):</span> <span id="audit-prauc-lift" style="color: var(--accent-emerald); font-weight: 600;">+37.41% (+112.2% rel)</span></li>
+            <li><span>Probabilities Normalized:</span> <span id="audit-norm-status">Yes (Sum to 1.0 per choice set)</span></li>
+          </ul>
+        </div>
+      </div>
+    </details>
 
     <!-- Error Alert Box -->
     <div id="error-box" class="error-box" role="alert"></div>
@@ -1060,8 +1218,192 @@
       }
     });
 
-    // Load initial recommendation on page load
+    // Load live model metadata and held-out test metrics from /v1/model-info
+    async function loadModelInfo() {
+      try {
+        const res = await fetch('/v1/model-info');
+        if (!res.ok) {
+          console.warn('Failed to fetch /v1/model-info, status:', res.status);
+          return;
+        }
+        const data = await res.json();
+        const testMetrics = data.test_metrics || {};
+        const rowMetrics = testMetrics.row_level_metrics || {};
+        const choiceMetrics = testMetrics.choice_set_metrics || {};
+        const baselines = testMetrics.baselines_comparison || {};
+        const uniformRandom = baselines.uniform_random || {};
+        const sampleCounts = testMetrics.sample_counts || {};
+
+        // 1. Model version badge in navigation
+        if (data.model_version) {
+          const verBadge = document.getElementById('model-version-display');
+          if (verBadge) verBadge.textContent = `Model Live (${data.model_version})`;
+        }
+
+        // 2. Choice Top-1 Accuracy card
+        if (choiceMetrics.top1_accuracy !== undefined) {
+          const top1 = choiceMetrics.top1_accuracy;
+          const top2 = choiceMetrics.top2_accuracy;
+          const mrr = choiceMetrics.mean_reciprocal_rank;
+          const baselineTop1 = uniformRandom.top1_accuracy ?? (1 / 3);
+          const lift = (top1 - baselineTop1) * 100;
+          const mult = baselineTop1 > 0 ? (top1 / baselineTop1).toFixed(1) : '2.0';
+
+          const elVal = document.getElementById('metric-top1-val');
+          if (elVal) elVal.textContent = (top1 * 100).toFixed(1) + '%';
+
+          const elLift = document.getElementById('metric-top1-lift');
+          if (elLift) elLift.textContent = `${lift >= 0 ? '+' : ''}${lift.toFixed(1)}% Lift`;
+
+          const elSub = document.getElementById('metric-top1-sub');
+          if (elSub) {
+            const top2Str = top2 !== undefined ? `Top-2: ${(top2 * 100).toFixed(1)}% | ` : '';
+            const mrrStr = mrr !== undefined ? `MRR: ${mrr.toFixed(4)} · ` : '';
+            elSub.textContent = `${top2Str}${mrrStr}${mult}× random chance in 3-choice set`;
+          }
+        }
+
+        // 3. Test ROC-AUC card
+        if (rowMetrics.roc_auc !== undefined) {
+          const rocAuc = rowMetrics.roc_auc;
+          const baselineRoc = uniformRandom.roc_auc ?? 0.5;
+          const rocLift = (rocAuc - baselineRoc) * 100;
+
+          const elVal = document.getElementById('metric-roc-val');
+          if (elVal) elVal.textContent = (rocAuc * 100).toFixed(1) + '%';
+
+          const elLift = document.getElementById('metric-roc-lift');
+          if (elLift) elLift.textContent = `${rocLift >= 0 ? '+' : ''}${rocLift.toFixed(1)}% Lift`;
+
+          const elSub = document.getElementById('metric-roc-sub');
+          if (elSub) {
+            const prAuc = rowMetrics.pr_auc;
+            const baselinePr = rowMetrics.baseline_pr_auc ?? uniformRandom.pr_auc ?? (1 / 3);
+            const prLiftPct = baselinePr > 0 ? (((prAuc - baselinePr) / baselinePr) * 100).toFixed(1) : '0';
+            elSub.textContent = `PR-AUC ${prAuc !== undefined ? prAuc.toFixed(4) : '-'} vs ${Number(baselinePr).toFixed(4)} random baseline (+${prLiftPct}%)`;
+          }
+        }
+
+        // 4. Test Brier Score card
+        if (rowMetrics.brier_score !== undefined) {
+          const brier = rowMetrics.brier_score;
+          const choiceLogLoss = choiceMetrics.choice_set_log_loss ?? rowMetrics.log_loss;
+
+          const elVal = document.getElementById('metric-brier-val');
+          if (elVal) elVal.textContent = brier.toFixed(4);
+
+          const elSub = document.getElementById('metric-brier-sub');
+          if (elSub) {
+            const lossStr = choiceLogLoss !== undefined ? `Choice Log Loss: ${choiceLogLoss.toFixed(4)} · ` : '';
+            elSub.textContent = `${lossStr}Near empirical ceiling for synthetic data`;
+          }
+        }
+
+        // 5. Model Architecture card
+        if (data.winning_model) {
+          const elVal = document.getElementById('metric-arch-val');
+          if (elVal) {
+            // Keep concise title if too long for card display
+            const shortName = data.winning_model.length > 28 ? data.winning_model.split('(')[0].trim() : data.winning_model;
+            elVal.textContent = shortName;
+            elVal.title = data.winning_model;
+          }
+          const elSub = document.getElementById('metric-arch-sub');
+          if (elSub) {
+            elSub.textContent = `Leakage-free time split · ${data.feature_count || 33} features`;
+          }
+        }
+
+        // 6. Detailed audit breakdown table
+        if (sampleCounts.test_offers && sampleCounts.test_orders) {
+          const elCounts = document.getElementById('summary-sample-counts');
+          if (elCounts) elCounts.textContent = `${sampleCounts.test_offers.toLocaleString()} offers across ${sampleCounts.test_orders.toLocaleString()} test orders`;
+
+          const elAuditCounts = document.getElementById('audit-orders-offers');
+          if (elAuditCounts) elAuditCounts.textContent = `${sampleCounts.test_orders.toLocaleString()} orders / ${sampleCounts.test_offers.toLocaleString()} offers`;
+        }
+
+        if (testMetrics.split_date_range) {
+          const elRange = document.getElementById('audit-date-range');
+          if (elRange) elRange.textContent = `${testMetrics.split_date_range.min_order_date} to ${testMetrics.split_date_range.max_order_date}`;
+        }
+
+        if (choiceMetrics.choice_set_log_loss !== undefined) {
+          const elLoss = document.getElementById('audit-choice-log-loss');
+          if (elLoss) elLoss.textContent = choiceMetrics.choice_set_log_loss.toFixed(4);
+        }
+
+        if (rowMetrics.pr_auc_lift !== undefined && rowMetrics.baseline_pr_auc !== undefined) {
+          const elPrLift = document.getElementById('audit-prauc-lift');
+          if (elPrLift) {
+            const relPct = ((rowMetrics.pr_auc_lift / rowMetrics.baseline_pr_auc) * 100).toFixed(1);
+            elPrLift.textContent = `+${(rowMetrics.pr_auc_lift * 100).toFixed(2)}% (+${relPct}% rel)`;
+          }
+        }
+
+        if (testMetrics.evaluation_timestamp_utc) {
+          const elTime = document.getElementById('summary-timestamp');
+          if (elTime) {
+            try {
+              const dt = new Date(testMetrics.evaluation_timestamp_utc);
+              elTime.textContent = `Updated: ${dt.toLocaleDateString()}`;
+            } catch (_) {}
+          }
+        }
+
+        // Baselines Table
+        if (baselines.model_performance) {
+          const m = baselines.model_performance;
+          const el1 = document.getElementById('base-model-top1');
+          if (el1 && m.top1_accuracy) el1.textContent = (m.top1_accuracy * 100).toFixed(1) + '%';
+          const el2 = document.getElementById('base-model-top2');
+          if (el2 && m.top2_accuracy) el2.textContent = (m.top2_accuracy * 100).toFixed(1) + '%';
+          const el3 = document.getElementById('base-model-mrr');
+          if (el3 && m.mean_reciprocal_rank) el3.textContent = m.mean_reciprocal_rank.toFixed(4);
+          const el4 = document.getElementById('base-model-prauc');
+          if (el4 && m.pr_auc) el4.textContent = m.pr_auc.toFixed(4);
+        }
+
+        if (baselines.uniform_random) {
+          const u = baselines.uniform_random;
+          const el1 = document.getElementById('base-rand-top1');
+          if (el1 && u.top1_accuracy) el1.textContent = (u.top1_accuracy * 100).toFixed(1) + '%';
+          const el2 = document.getElementById('base-rand-top2');
+          if (el2 && u.top2_accuracy) el2.textContent = (u.top2_accuracy * 100).toFixed(1) + '%';
+          const el3 = document.getElementById('base-rand-mrr');
+          if (el3 && u.mean_reciprocal_rank) el3.textContent = u.mean_reciprocal_rank.toFixed(4);
+          const el4 = document.getElementById('base-rand-prauc');
+          if (el4 && u.pr_auc) el4.textContent = u.pr_auc.toFixed(4);
+        }
+
+        if (baselines.always_lowest_price) {
+          const l = baselines.always_lowest_price;
+          const el1 = document.getElementById('base-low-top1');
+          if (el1 && l.top1_accuracy) el1.textContent = (l.top1_accuracy * 100).toFixed(1) + '%';
+          const el2 = document.getElementById('base-low-top2');
+          if (el2 && l.top2_accuracy) el2.textContent = (l.top2_accuracy * 100).toFixed(1) + '%';
+          const el3 = document.getElementById('base-low-mrr');
+          if (el3 && l.mean_reciprocal_rank) el3.textContent = l.mean_reciprocal_rank.toFixed(4);
+        }
+
+        if (baselines.always_highest_price) {
+          const h = baselines.always_highest_price;
+          const el1 = document.getElementById('base-high-top1');
+          if (el1 && h.top1_accuracy) el1.textContent = (h.top1_accuracy * 100).toFixed(1) + '%';
+          const el2 = document.getElementById('base-high-top2');
+          if (el2 && h.top2_accuracy) el2.textContent = (h.top2_accuracy * 100).toFixed(1) + '%';
+          const el3 = document.getElementById('base-high-mrr');
+          if (el3 && h.mean_reciprocal_rank) el3.textContent = h.mean_reciprocal_rank.toFixed(4);
+        }
+
+      } catch (err) {
+        console.warn('Error loading model metrics:', err);
+      }
+    }
+
+    // Load initial recommendation and live model metrics on page load
     window.addEventListener('DOMContentLoaded', () => {
+      loadModelInfo();
       executeRecommendation();
     });
   </script>

@@ -123,6 +123,21 @@ async def get_model_info():
             detail="Model artifact is not loaded. Train the model first via 'python -m ml.training.train'.",
         )
 
+    # Dynamic reload from disk so metrics updates in test_metrics.json are immediately reflected
+    if TEST_METRICS_FILE.exists():
+        try:
+            with open(TEST_METRICS_FILE, "r", encoding="utf-8") as f:
+                ml_state["test_metrics"] = json.load(f)
+        except Exception as e:
+            logger.warning(f"Error reading test metrics file: {e}")
+
+    if MODEL_METADATA_FILE.exists():
+        try:
+            with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
+                ml_state["metadata"] = json.load(f)
+        except Exception as e:
+            logger.warning(f"Error reading metadata file: {e}")
+
     metadata = ml_state.get("metadata", {})
     test_metrics = ml_state.get("test_metrics", {})
 
@@ -139,6 +154,20 @@ async def get_model_info():
             "Metrics reflect agreement with simulated customer preferences rather than verified live transactions."
         ),
     )
+
+
+@app.get("/v1/test-metrics", tags=["Model"])
+async def get_test_metrics():
+    """Retrieve raw held-out test evaluation metrics directly from test_metrics.json."""
+    if TEST_METRICS_FILE.exists():
+        try:
+            with open(TEST_METRICS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                ml_state["test_metrics"] = data
+                return data
+        except Exception as e:
+            logger.warning(f"Error reading test_metrics.json: {e}")
+    return ml_state.get("test_metrics", {})
 
 
 @app.post("/v1/predict-slot", response_model=SlotPredictionResponse, tags=["Prediction"])

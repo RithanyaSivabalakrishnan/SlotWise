@@ -42,16 +42,30 @@ def test_model_info_endpoint(client):
     assert "model_version" in data
     assert data["feature_count"] == 33
     assert "test_metrics" in data
+    assert "choice_set_metrics" in data["test_metrics"]
     assert "synthetic_data_limitation" in data
 
 
+def test_test_metrics_endpoint(client):
+    """GET /v1/test-metrics should return frozen test evaluation metrics dictionary."""
+    resp = client.get("/v1/test-metrics")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "choice_set_metrics" in data
+    assert "row_level_metrics" in data
+    assert "top1_accuracy" in data["choice_set_metrics"]
+
+
 def test_dashboard_endpoint(client):
-    """GET / should serve the HTML operations dashboard."""
+    """GET / should serve the HTML operations dashboard with live metrics elements."""
     resp = client.get("/")
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert "SlotWise" in resp.text
     assert "Operations Console" in resp.text
+    assert "metric-top1-val" in resp.text
+    assert "metric-roc-val" in resp.text
+    assert "loadModelInfo" in resp.text
 
 
 def test_predict_slot_valid_input(client, valid_slot_payload):
