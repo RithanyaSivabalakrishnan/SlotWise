@@ -6,6 +6,7 @@ dynamic price recommendations, and the operations dashboard.
 
 import json
 import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict
@@ -231,7 +232,16 @@ async def get_experimentation_data():
         else:
             results[key] = {}
 
-    return results
+    def _sanitize(val):
+        if isinstance(val, float):
+            return 0.0 if (math.isnan(val) or math.isinf(val)) else val
+        elif isinstance(val, dict):
+            return {k: _sanitize(v) for k, v in val.items()}
+        elif isinstance(val, list):
+            return [_sanitize(x) for x in val]
+        return val
+
+    return _sanitize(results)
 
 
 @app.post("/v1/predict-slot", response_model=SlotPredictionResponse, tags=["Prediction"])

@@ -2207,28 +2207,47 @@
 
     async function loadExperimentationData() {
       try {
+        console.log('Fetching experimentation data from /v1/experimentation-data...');
         const res = await fetch('/v1/experimentation-data');
-        if (!res.ok) throw new Error('Failed to fetch experimentation artifacts.');
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: Failed to fetch experimentation artifacts.`);
+        }
         const data = await res.json();
+        console.log('Experimentation data loaded successfully:', Object.keys(data));
         window.experimentationLoaded = true;
 
         // 1. Render Correlation Matrix Heatmap (Blue Colormap)
-        renderCorrelationHeatmap(data.feature_correlation);
+        if (data.feature_correlation) {
+          renderCorrelationHeatmap(data.feature_correlation);
+        }
 
         // 2. Render Algorithmic Feature Selection
-        renderFeatureSelection(data.feature_selection);
+        if (data.feature_selection) {
+          renderFeatureSelection(data.feature_selection);
+        }
 
         // 3. Render Split Sensitivity Benchmark
-        renderSplitBenchmark(data.split_experiments);
+        if (data.split_experiments) {
+          renderSplitBenchmark(data.split_experiments);
+        }
 
         // 4. Render Hyperparameter Tuning Log
-        renderHyperparameters(data.hyperparameter_tuning);
+        if (data.hyperparameter_tuning) {
+          renderHyperparameters(data.hyperparameter_tuning);
+        }
 
         // 5. Render Operational Score Evolution
-        renderScoreEvolution(data.operational_score_evolution);
+        if (data.operational_score_evolution) {
+          renderScoreEvolution(data.operational_score_evolution);
+        }
 
       } catch (err) {
         console.error('Error rendering experimentation data:', err);
+        window.experimentationLoaded = false;
+        const matrixBody = document.getElementById('heatmap-matrix-body');
+        if (matrixBody && matrixBody.children.length === 0) {
+          matrixBody.innerHTML = `<tr><td colspan="10" style="padding: 2rem; text-align: center; color: var(--error);">Failed to load R&amp;D artifacts (${err.message}). If running locally, ensure the API server is active on <code>localhost:8000</code>. <button onclick="loadExperimentationData()" class="btn btn-secondary" style="margin-left: 1rem; padding: 4px 12px; font-size: 0.8rem;">Retry Fetch</button></td></tr>`;
+        }
       }
     }
 
@@ -2490,6 +2509,7 @@
     window.addEventListener('DOMContentLoaded', () => {
       loadModelInfo();
       executeRecommendation();
+      loadExperimentationData();
     });
   </script>
 </body>

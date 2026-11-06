@@ -10,6 +10,7 @@ Evaluates features using multiple algorithms:
 """
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -46,8 +47,14 @@ def compute_correlation_matrix(df: pd.DataFrame) -> Dict[str, Any]:
     cols_to_correlate = [TARGET] + numeric_cols
     corr_df = df[cols_to_correlate].corr(method="pearson").round(4)
 
+    # Replace NaNs from zero-variance/constant features with 0.0 (and 1.0 on diagonal)
+    corr_df = corr_df.fillna(0.0)
+    for col in cols_to_correlate:
+        corr_df.loc[col, col] = 1.0
+
     # Format for heatmap visualization in dashboard
-    target_corrs = corr_df[TARGET].drop(TARGET).sort_values(ascending=False).to_dict()
+    raw_target = corr_df[TARGET].drop(TARGET).sort_values(ascending=False).to_dict()
+    target_corrs = {k: (0.0 if math.isnan(float(v)) else round(float(v), 4)) for k, v in raw_target.items()}
 
     # Identify highly collinear feature pairs (|r| >= 0.85)
     collinear_pairs = []
@@ -71,7 +78,13 @@ def compute_correlation_matrix(df: pd.DataFrame) -> Dict[str, Any]:
     # Prepare matrix payload for frontend visualization
     matrix_data = {
         "features": cols_to_correlate,
-        "values": [[float(corr_df.loc[r_name, c_name]) for c_name in cols_to_correlate] for r_name in cols_to_correlate],
+        "values": [
+            [
+                0.0 if math.isnan(float(corr_df.loc[r_name, c_name])) else round(float(corr_df.loc[r_name, c_name]), 4)
+                for c_name in cols_to_correlate
+            ]
+            for r_name in cols_to_correlate
+        ],
         "target_correlation": target_corrs,
         "collinear_pairs": collinear_pairs,
     }
