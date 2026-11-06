@@ -137,3 +137,19 @@ $RECYCLE.BIN/
 *.swo
 *~
 .env*
+
+# ---------- Reports, Presentations & Visual Assets ----------
+# Generated presentations and research reports
+*.pdf
+*.pptx
+SlotWise_*.pdf
+SlotWise_*.pptx
+
+# Generated visual assets and screenshots used in reports / presentations
+docs/images/
+docs/slides_inspect/
+docs/
+
+# Scripts and tooling used for report, presentation, and screenshot generation
+ml/reporting/
+
