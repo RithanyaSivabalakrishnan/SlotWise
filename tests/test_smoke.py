@@ -2,14 +2,13 @@
 Smoke test exercising the SlotWise application end-to-end without external dependencies.
 """
 
-from fastapi.testclient import TestClient
-
 from api.app import app
+from tests.client_adapter import LocalSyncClient
 
 
 def test_smoke_end_to_end():
     """Verify application boots up, serves health, and processes prediction without secrets."""
-    with TestClient(app) as client:
+    with LocalSyncClient(app) as client:
         # 1. Health check
         res_health = client.get("/health")
         assert res_health.status_code == 200

@@ -1,6 +1,6 @@
 {
   "model_version": "xgb-v2.0.0",
-  "created_at_utc": "2026-10-11T18:15:36.322651+00:00",
+  "created_at_utc": "2026-11-06T14:29:53.941700+00:00",
   "random_seed": 42,
   "winning_model": "Tuned XGBoost v2 (Early Stopped, Within-Order Features)",
   "is_calibrated": false,
@@ -86,9 +86,9 @@
     "is_earliest_slot_in_order",
     "norm_price_in_order"
   ],
-  "train_rows": 62946,
-  "validation_rows": 13536,
-  "test_rows": 13518,
+  "train_rows": 76482,
+  "validation_rows": 6717,
+  "test_rows": 6801,
   "validation_comparison": {
     "uniform_random": {
       "pr_auc": 0.3333333333333333,
@@ -102,59 +102,61 @@
       "choice_set_log_loss": 1.0986
     },
     "lowest_price_rule": {
-      "top1_accuracy": 0.4034,
-      "top2_accuracy": 0.8768,
-      "mean_reciprocal_rank": 0.6811
+      "top1_accuracy": 0.4439,
+      "top2_accuracy": 0.8758,
+      "mean_reciprocal_rank": 0.7013
     },
     "highest_price_rule": {
-      "top1_accuracy": 0.1359,
-      "top2_accuracy": 0.5853,
-      "mean_reciprocal_rank": 0.4988
+      "top1_accuracy": 0.1148,
+      "top2_accuracy": 0.5998,
+      "mean_reciprocal_rank": 0.4907
     },
     "logistic_regression": {
-      "pr_auc": 0.7225,
+      "pr_auc": 0.6952,
       "baseline_pr_auc": 0.3333,
-      "roc_auc": 0.8486,
-      "brier_score": 0.1335,
-      "log_loss": 0.4276,
-      "top1_accuracy": 0.746,
-      "top2_accuracy": 0.9335,
-      "mean_reciprocal_rank": 0.8619,
-      "choice_set_log_loss": 0.7072
+      "roc_auc": 0.8384,
+      "brier_score": 0.1402,
+      "log_loss": 0.443,
+      "top1_accuracy": 0.7293,
+      "top2_accuracy": 0.9352,
+      "mean_reciprocal_rank": 0.8539,
+      "choice_set_log_loss": 0.7309
     },
     "xgboost_tuned": {
-      "pr_auc": 0.7231,
+      "pr_auc": 0.7003,
       "baseline_pr_auc": 0.3333,
-      "roc_auc": 0.8468,
-      "brier_score": 0.1338,
-      "log_loss": 0.4285,
-      "top1_accuracy": 0.746,
-      "top2_accuracy": 0.9337,
-      "mean_reciprocal_rank": 0.862,
-      "choice_set_log_loss": 0.7089
+      "roc_auc": 0.8381,
+      "brier_score": 0.1401,
+      "log_loss": 0.4429,
+      "top1_accuracy": 0.7293,
+      "top2_accuracy": 0.9352,
+      "mean_reciprocal_rank": 0.8539,
+      "choice_set_log_loss": 0.7312
     },
     "xgboost_calibrated": {
-      "pr_auc": 0.7231,
+      "pr_auc": 0.7003,
       "baseline_pr_auc": 0.3333,
-      "roc_auc": 0.8468,
-      "brier_score": 0.1342,
-      "log_loss": 0.4304,
-      "top1_accuracy": 0.746,
-      "top2_accuracy": 0.9337,
-      "mean_reciprocal_rank": 0.862,
-      "choice_set_log_loss": 0.7138
+      "roc_auc": 0.8381,
+      "brier_score": 0.1408,
+      "log_loss": 0.4463,
+      "top1_accuracy": 0.7293,
+      "top2_accuracy": 0.9352,
+      "mean_reciprocal_rank": 0.8539,
+      "choice_set_log_loss": 0.7401
     }
   },
   "xgb_hyperparameters": {
-    "max_depth": 4,
-    "learning_rate": 0.08,
-    "subsample": 0.9,
-    "colsample_bytree": 0.85,
+    "max_depth": 5,
+    "learning_rate": 0.06,
+    "subsample": 0.85,
+    "colsample_bytree": 0.8,
     "min_child_weight": 2,
+    "reg_alpha": 0.1,
+    "reg_lambda": 1.5,
     "eval_metric": "logloss",
     "random_state": 42,
-    "n_jobs": -1,
-    "n_estimators": 46
+    "n_jobs": 1,
+    "n_estimators": 56
   },
   "engineering_notes": "v2.0 adds 6 within-order contrast features: price_vs_order_mean, price_rank_in_order, norm_price_in_order, hour_vs_order_max_hour, is_latest_slot_in_order, is_earliest_slot_in_order. These encode relative slot attractiveness within the 3-candidate choice set, significantly improving Top-1 choice accuracy and MRR.",
   "limitations_caveat": "Model is trained on semi-synthetic slot-choice data. Predicted probabilities measure agreement with simulated utility functions, not real customer checkout behavior."

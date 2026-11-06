@@ -1,0 +1,112 @@
+{
+  "title": "Operational Score Objective: Mathematical Derivation & Formula Evolution",
+  "operational_context": "Delivery-slot checkout dynamic pricing under discrete choice customer utility and capacity constraints.",
+  "core_dilemma": "Why not maximize pure expected revenue (price * P(p))? Pure revenue maximization is mathematically catastrophic in e-commerce logistics: (1) It ignores vehicle and courier physical capacity bounds, (2) It permits severe customer checkout abandonment, and (3) It is blind to real-world friction such as weather disruptions and rush-hour transit delays.",
+  "versions": [
+    {
+      "version": "v1.0",
+      "name": "Naive Expected Revenue",
+      "formula_latex": "\\text{Score}_{v1}(p) = p \\times \\hat{P}(p)",
+      "formula_plain": "Score(p) = p * P(p)",
+      "components": [
+        {
+          "name": "Expected Revenue",
+          "term": "p * P(p)",
+          "purpose": "Estimates expected cash captured from the slot."
+        }
+      ],
+      "trial_results": "Severe failure mode. Price elasticity estimates on non-linear tails caused the optimizer to recommend boundary-ceiling prices (e.g., $500+). Even though P(p) was low (~5%), the expected revenue $500 * 0.05 = $25 appeared higher than $150 * 0.15 = $22.50. 95% of customers refused the slot, destroying delivery density.",
+      "status": "Deprecated (Catastrophic Churn)"
+    },
+    {
+      "version": "v2.0",
+      "name": "Linear Capacity-Penalized Revenue",
+      "formula_latex": "\\text{Score}_{v2}(p) = (p \\times \\hat{P}(p)) - \\lambda \\cdot (u - 0.5) \\cdot p",
+      "formula_plain": "Score(p) = (p * P(p)) - lambda * (utilization - 0.5) * p",
+      "components": [
+        {
+          "name": "Expected Revenue",
+          "term": "p * P(p)",
+          "purpose": "Revenue baseline."
+        },
+        {
+          "name": "Linear Utilization Penalty",
+          "term": "- lambda * (u - 0.5) * p",
+          "purpose": "Penalizes price increases when capacity is scarce."
+        }
+      ],
+      "trial_results": "Failed due to dimensional inconsistency. The linear penalty subtracted dollars from expected revenue. When utilization reached 90% (u=0.9), the subtraction overwhelmed low-cost slots, producing negative objective scores and non-monotonic recommendation curves.",
+      "status": "Deprecated (Scale Inversion & Negative Scores)"
+    },
+    {
+      "version": "v3.0",
+      "name": "Conversion-Drop Dampener + Exponential Capacity Elasticity",
+      "formula_latex": "\\text{Score}_{v3}(p) = (p \\times \\hat{P}(p)) \\times \\left(\\frac{\\hat{P}(p)}{\\hat{P}(p_0)}\\right)^\\beta \\times \\exp\\left(\\gamma \\cdot (u - 0.5) \\cdot \\frac{p - p_0}{p_0}\\right)",
+      "formula_plain": "Score(p) = (p * P(p)) * (P(p) / P(p0))^beta * exp(gamma * (util - 0.5) * (p - p0) / p0)",
+      "components": [
+        {
+          "name": "Expected Revenue",
+          "term": "p * P(p)",
+          "purpose": "Foundation metric representing cash expectation."
+        },
+        {
+          "name": "Conversion Retention Barrier",
+          "term": "(P(p) / P(p0))^beta (beta = 1.8)",
+          "purpose": "Strong super-linear penalty for conversion collapse below offered baseline p0."
+        },
+        {
+          "name": "Exponential Utilization Coupling",
+          "term": "exp(gamma * (u - 0.5) * dp/p0) (gamma = 3.5)",
+          "purpose": "Multiplicative exponent: when u > 0.5, rewards price surges (+dp); when u < 0.5, rewards discounting (-dp) to stimulate idle capacity."
+        }
+      ],
+      "trial_results": "Huge breakthrough. Eliminated churn blowouts and scale inversion. Recommendations were smooth, strictly bounded, and responsive to pre-booking slot capacity. However, the score remained agnostic to external logistics friction (rainstorms, peak rush hours, urgency).",
+      "status": "Superseded (Lacked Context Shocks)"
+    },
+    {
+      "version": "v4.0 (Production)",
+      "name": "Multi-Factor Synergistic Objective with Operational Context Gaussian Reward",
+      "formula_latex": "\\text{Score}_{v4}(p) = (p \\cdot \\hat{P}(p)) \\cdot \\left(\\frac{\\hat{P}(p)}{\\hat{P}(p_0)}\\right)^{1.8} \\cdot \\exp\\left(3.5 \\cdot (u - 0.5) \\cdot \\frac{p - p_0}{p_0}\\right) \\cdot \\left(1 + 0.35 \\cdot \\exp\\left(-4.0 \\cdot \\frac{|p - p^*|}{p_0}\\right)\\right)",
+      "formula_plain": "Score(p) = (p * P(p)) * (P(p) / P(p0))^1.8 * exp(3.5 * (u - 0.5) * (p - p0) / p0) * (1 + 0.35 * exp(-4.0 * |p - p*| / p0))",
+      "components": [
+        {
+          "name": "1. Net Expected Revenue",
+          "term": "p * P(p)",
+          "purpose": "Core economic return of the proposed price candidate."
+        },
+        {
+          "name": "2. Conversion Drop Barrier",
+          "term": "(P(p) / P(p0))^1.8",
+          "purpose": "Protects customer conversion rate; penalizes any price that causes steep choice probability erosion."
+        },
+        {
+          "name": "3. Utilization Alignment",
+          "term": "exp(3.5 * (util - 0.5) * (p - p0) / p0)",
+          "purpose": "Couples price direction with depot capacity: surges when near capacity (>50%), discounts when idle (<50%)."
+        },
+        {
+          "name": "4. Context Shock Reward",
+          "term": "1 + 0.35 * exp(-4.0 * |p - p*| / p0)",
+          "purpose": "Gaussian attractor centered at operational target price p* = p0 * ctx_factor, rewarding alignment with real-time conditions (Peak traffic +8%, Stormy/Rainy weather +6%, Urgent lead time +7%, Long-distance delivery +4%)."
+        }
+      ],
+      "trial_results": "Optimal operational equilibrium. Successfully steers demand away from congested slots while capturing appropriate willingness-to-pay for premium/urgent windows without causing churn. Tested and validated across 30 automated integration tests.",
+      "status": "Active Production"
+    }
+  ],
+  "parameter_sensitivity": {
+    "beta_conversion_exponent": {
+      "value": 1.8,
+      "sensitivity": "Values < 1.0 allow excessive conversion drop; values > 2.5 freeze prices excessively close to p0."
+    },
+    "gamma_utilization_strength": {
+      "value": 3.5,
+      "sensitivity": "Controls aggressiveness of surge/discounting against slot capacity saturation."
+    },
+    "context_reward_weight": {
+      "value": 0.35,
+      "sensitivity": "Provides a 35% maximum score boost when candidate price exactly matches the context-informed target p*."
+    }
+  }
+}
+

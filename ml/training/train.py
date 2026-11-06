@@ -324,6 +324,7 @@ def train_models() -> Dict[str, Any]:
     best_xgb_params = None
     best_val_loss = float("inf")
     best_n_trees = 100
+    tuning_trials = []
 
     print("   Searching hyperparameter candidates on validation split...")
     for idx, cfg in enumerate(candidate_configs, 1):
@@ -332,7 +333,7 @@ def train_models() -> Dict[str, Any]:
             "n_estimators": 600,
             "eval_metric": "logloss",
             "random_state": RANDOM_SEED,
-            "n_jobs": -1,
+            "n_jobs": 1,
         })
         clf = XGBClassifier(**test_params, early_stopping_rounds=40)
         clf.fit(X_train_trans, y_train, eval_set=[(X_val_trans, y_val)], verbose=False)
@@ -344,15 +345,53 @@ def train_models() -> Dict[str, Any]:
         choice = compute_choice_set_metrics(val_df, val_probs)
         print(f"   Candidate {idx} (depth={cfg['max_depth']}, lr={cfg['learning_rate']}, trees={trees}): Val LogLoss={loss:.4f}, PR-AUC={pr:.4f}, Top-1={choice['top1_accuracy']:.4f}")
 
+        trial_record = {
+            "candidate_id": idx,
+            "max_depth": cfg["max_depth"],
+            "learning_rate": cfg["learning_rate"],
+            "subsample": cfg["subsample"],
+            "colsample_bytree": cfg["colsample_bytree"],
+            "min_child_weight": cfg["min_child_weight"],
+            "reg_alpha": cfg.get("reg_alpha", 0.0),
+            "reg_lambda": cfg.get("reg_lambda", 1.0),
+            "gamma": cfg.get("gamma", 0.0),
+            "best_trees": trees,
+            "val_log_loss": round(float(loss), 4),
+            "val_pr_auc": round(float(pr), 4),
+            "val_top1_accuracy": round(float(choice["top1_accuracy"]), 4),
+            "val_mrr": round(float(choice["mean_reciprocal_rank"]), 4),
+            "status": "Evaluated",
+        }
+        tuning_trials.append(trial_record)
+
         if loss < best_val_loss:
             best_val_loss = loss
             best_xgb_params = dict(cfg)
             best_n_trees = trees
 
+    # Mark winning trial
+    for trial in tuning_trials:
+        if trial["val_log_loss"] == round(float(best_val_loss), 4):
+            trial["status"] = "Winning Optimal Configuration"
+
+    # Save hyperparameter tuning artifact
+    hp_artifact_file = ARTIFACTS / "hyperparameter_tuning.json"
+    with open(hp_artifact_file, "w", encoding="utf-8") as f:
+        json.dump({
+            "title": "Hyperparameter Optimization Trials Log",
+            "objective": "Minimize Validation Log-Loss and Maximize Choice Top-1 Accuracy",
+            "validation_split": f"Chronological Validation Split ({len(val_df):,} offers across {val_df['order_id'].nunique():,} orders)",
+            "trials": tuning_trials,
+            "optimal_parameters": {
+                **best_xgb_params,
+                "n_estimators": best_n_trees,
+            },
+        }, f, indent=2)
+
     best_xgb_params.update({
         "eval_metric": "logloss",
         "random_state": RANDOM_SEED,
-        "n_jobs": -1,
+        "n_jobs": 1,
     })
     print(f"   Selected optimal config: depth={best_xgb_params['max_depth']}, lr={best_xgb_params['learning_rate']}, trees={best_n_trees}")
 

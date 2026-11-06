@@ -26,6 +26,7 @@ from api.schemas import (
     SlotPredictionResponse,
 )
 from ml.config import (
+    ARTIFACTS,
     MODEL_FEATURES,
     MODEL_METADATA_FILE,
     MODEL_PIPELINE_FILE,
@@ -200,6 +201,37 @@ async def get_test_metrics():
         except Exception as e:
             logger.warning(f"Error reading test_metrics.json: {e}")
     return ml_state.get("test_metrics", {})
+
+
+@app.get("/v1/experimentation-data", tags=["Model"])
+async def get_experimentation_data():
+    """
+    Retrieve intermediate ML experiment results:
+    Feature selection algorithmic scores, correlation heatmap data,
+    train/test split sensitivity benchmarks, hyperparameter trials log,
+    and operational score formula evolution.
+    """
+    results = {}
+    files_map = {
+        "feature_selection": ARTIFACTS / "feature_selection_results.json",
+        "feature_correlation": ARTIFACTS / "feature_correlation.json",
+        "split_experiments": ARTIFACTS / "split_experiments.json",
+        "hyperparameter_tuning": ARTIFACTS / "hyperparameter_tuning.json",
+        "operational_score_evolution": ARTIFACTS / "operational_score_evolution.json",
+    }
+
+    for key, file_path in files_map.items():
+        if file_path.exists():
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    results[key] = json.load(f)
+            except Exception as e:
+                logger.warning(f"Error loading {file_path.name}: {e}")
+                results[key] = {}
+        else:
+            results[key] = {}
+
+    return results
 
 
 @app.post("/v1/predict-slot", response_model=SlotPredictionResponse, tags=["Prediction"])

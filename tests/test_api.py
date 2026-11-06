@@ -1,19 +1,19 @@
 """
-Integration and validation tests for FastAPI endpoints using TestClient.
+Integration and validation tests for FastAPI endpoints.
 """
 
 import pandas as pd
 import pytest
-from fastapi.testclient import TestClient
 
 from api.app import app
 from ml.config import FINAL_DATASET_FILE, MODEL_FEATURES
+from tests.client_adapter import LocalSyncClient
 
 
 @pytest.fixture(scope="module")
 def client():
     """Create test client with active lifespan context."""
-    with TestClient(app) as test_client:
+    with LocalSyncClient(app) as test_client:
         yield test_client
 
 
@@ -54,6 +54,23 @@ def test_test_metrics_endpoint(client):
     assert "choice_set_metrics" in data
     assert "row_level_metrics" in data
     assert "top1_accuracy" in data["choice_set_metrics"]
+
+
+def test_experimentation_data_endpoint(client):
+    """GET /v1/experimentation-data should return all 5 R&D experiment artifacts."""
+    resp = client.get("/v1/experimentation-data")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "feature_selection" in data
+    assert "feature_correlation" in data
+    assert "split_experiments" in data
+    assert "hyperparameter_tuning" in data
+    assert "operational_score_evolution" in data
+    assert data["feature_selection"]["features_evaluated"] == 33
+    assert len(data["feature_selection"]["rankings"]) == 33
+    assert len(data["split_experiments"]["split_comparisons"]) == 5
+    assert len(data["hyperparameter_tuning"]["trials"]) == 8
+    assert len(data["operational_score_evolution"]["versions"]) == 4
 
 
 def test_dashboard_endpoint(client):
