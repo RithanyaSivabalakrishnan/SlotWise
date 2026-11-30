@@ -1,5 +1,5 @@
 {
-  "evaluation_timestamp_utc": "2026-11-06T14:30:42.614190+00:00",
+  "evaluation_timestamp_utc": "2026-11-30T14:19:21.288323+00:00",
   "dataset_split": "test",
   "split_date_range": {
     "min_order_date": "2025-09-16",
@@ -12,9 +12,9 @@
     "candidates_per_order": 3
   },
   "row_level_metrics": {
-    "pr_auc": 0.7208,
+    "pr_auc": 0.7218,
     "baseline_pr_auc": 0.3333333333333333,
-    "pr_auc_lift": 0.3875,
+    "pr_auc_lift": 0.3885,
     "roc_auc": 0.8523,
     "brier_score": 0.1327,
     "log_loss": 0.4246
@@ -23,7 +23,7 @@
     "top1_accuracy": 0.7486,
     "top2_accuracy": 0.9413,
     "mean_reciprocal_rank": 0.8645,
-    "choice_set_log_loss": 0.6989
+    "choice_set_log_loss": 0.6988
   },
   "normalized_probabilities_sum_to_one": true,
   "baselines_comparison": {
@@ -46,12 +46,22 @@
       "top2_accuracy": 0.588,
       "mean_reciprocal_rank": 0.484
     },
+    "logistic_regression": {
+      "top1_accuracy": 0.7486,
+      "top2_accuracy": 0.9413,
+      "mean_reciprocal_rank": 0.8645,
+      "choice_set_log_loss": 0.6961,
+      "pr_auc": 0.7178,
+      "roc_auc": 0.8508,
+      "brier_score": 0.1322,
+      "log_loss": 0.423
+    },
     "model_performance": {
       "top1_accuracy": 0.7486,
       "top2_accuracy": 0.9413,
       "mean_reciprocal_rank": 0.8645,
-      "choice_set_log_loss": 0.6989,
-      "pr_auc": 0.7208,
+      "choice_set_log_loss": 0.6988,
+      "pr_auc": 0.7218,
       "roc_auc": 0.8523,
       "brier_score": 0.1327
     }
@@ -84,44 +94,44 @@
   },
   "calibration_curve_deciles": [
     {
-      "mean_predicted_prob": 0.0582,
-      "fraction_positives": 0.0382
+      "mean_predicted_prob": 0.0583,
+      "fraction_positives": 0.0485
     },
     {
-      "mean_predicted_prob": 0.071,
-      "fraction_positives": 0.0735
+      "mean_predicted_prob": 0.0709,
+      "fraction_positives": 0.0544
     },
     {
-      "mean_predicted_prob": 0.0762,
-      "fraction_positives": 0.0632
+      "mean_predicted_prob": 0.0759,
+      "fraction_positives": 0.0721
     },
     {
-      "mean_predicted_prob": 0.1276,
-      "fraction_positives": 0.1235
+      "mean_predicted_prob": 0.1278,
+      "fraction_positives": 0.1279
     },
     {
       "mean_predicted_prob": 0.2032,
-      "fraction_positives": 0.1985
+      "fraction_positives": 0.1956
     },
     {
-      "mean_predicted_prob": 0.2162,
-      "fraction_positives": 0.1882
+      "mean_predicted_prob": 0.2163,
+      "fraction_positives": 0.1868
     },
     {
-      "mean_predicted_prob": 0.3812,
-      "fraction_positives": 0.3956
+      "mean_predicted_prob": 0.3814,
+      "fraction_positives": 0.3941
     },
     {
-      "mean_predicted_prob": 0.7084,
-      "fraction_positives": 0.7338
+      "mean_predicted_prob": 0.7089,
+      "fraction_positives": 0.7397
     },
     {
-      "mean_predicted_prob": 0.7203,
-      "fraction_positives": 0.7416
+      "mean_predicted_prob": 0.7206,
+      "fraction_positives": 0.7343
     },
     {
-      "mean_predicted_prob": 0.7741,
-      "fraction_positives": 0.7776
+      "mean_predicted_prob": 0.7747,
+      "fraction_positives": 0.7807
     }
   ],
   "subgroup_stability_audits": {
@@ -131,7 +141,7 @@
         "order_count": 1123,
         "offer_count": 3369,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7189,
+        "pr_auc": 0.7202,
         "brier_score": 0.1353,
         "top1_accuracy": 0.7427,
         "mrr": 0.8605
@@ -141,8 +151,8 @@
         "order_count": 1144,
         "offer_count": 3432,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7228,
-        "brier_score": 0.1301,
+        "pr_auc": 0.7237,
+        "brier_score": 0.13,
         "top1_accuracy": 0.7544,
         "mrr": 0.8684
       }
@@ -153,7 +163,7 @@
         "order_count": 482,
         "offer_count": 1446,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7095,
+        "pr_auc": 0.7136,
         "brier_score": 0.1333,
         "top1_accuracy": 0.7448,
         "mrr": 0.8655
@@ -163,7 +173,7 @@
         "order_count": 447,
         "offer_count": 1341,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7113,
+        "pr_auc": 0.7117,
         "brier_score": 0.1341,
         "top1_accuracy": 0.7472,
         "mrr": 0.862
@@ -173,7 +183,7 @@
         "order_count": 458,
         "offer_count": 1374,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7455,
+        "pr_auc": 0.7402,
         "brier_score": 0.1309,
         "top1_accuracy": 0.7511,
         "mrr": 0.8657
@@ -183,8 +193,8 @@
         "order_count": 435,
         "offer_count": 1305,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7037,
-        "brier_score": 0.1371,
+        "pr_auc": 0.7026,
+        "brier_score": 0.1372,
         "top1_accuracy": 0.7356,
         "mrr": 0.8582
       },
@@ -193,8 +203,8 @@
         "order_count": 445,
         "offer_count": 1335,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7415,
-        "brier_score": 0.128,
+        "pr_auc": 0.7484,
+        "brier_score": 0.1279,
         "top1_accuracy": 0.764,
         "mrr": 0.8708
       }
@@ -205,7 +215,7 @@
         "order_count": 669,
         "offer_count": 2007,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7625,
+        "pr_auc": 0.7613,
         "brier_score": 0.1202,
         "top1_accuracy": 0.7818,
         "mrr": 0.8817
@@ -215,8 +225,8 @@
         "order_count": 222,
         "offer_count": 666,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7157,
-        "brier_score": 0.1359,
+        "pr_auc": 0.7195,
+        "brier_score": 0.1358,
         "top1_accuracy": 0.7387,
         "mrr": 0.8596
       },
@@ -225,7 +235,7 @@
         "order_count": 1376,
         "offer_count": 4128,
         "positive_rate": 0.3333,
-        "pr_auc": 0.7018,
+        "pr_auc": 0.7026,
         "brier_score": 0.1382,
         "top1_accuracy": 0.734,
         "mrr": 0.857
@@ -237,7 +247,7 @@
         "order_count": 2267,
         "offer_count": 4221,
         "positive_rate": 0.4428,
-        "pr_auc": 0.6926,
+        "pr_auc": 0.6921,
         "brier_score": 0.1743,
         "top1_accuracy": null,
         "mrr": null
@@ -247,7 +257,7 @@
         "order_count": 2267,
         "offer_count": 2580,
         "positive_rate": 0.1543,
-        "pr_auc": 0.6622,
+        "pr_auc": 0.6737,
         "brier_score": 0.0646,
         "top1_accuracy": null,
         "mrr": null
@@ -259,8 +269,8 @@
         "order_count": 952,
         "offer_count": 2269,
         "positive_rate": 0.3821,
-        "pr_auc": 0.6945,
-        "brier_score": 0.1553,
+        "pr_auc": 0.6927,
+        "brier_score": 0.1554,
         "top1_accuracy": 0.7612,
         "mrr": 0.877
       },
@@ -269,7 +279,7 @@
         "order_count": 1213,
         "offer_count": 2265,
         "positive_rate": 0.3121,
-        "pr_auc": 0.6939,
+        "pr_auc": 0.6956,
         "brier_score": 0.1295,
         "top1_accuracy": 0.7878,
         "mrr": 0.8876
@@ -279,8 +289,8 @@
         "order_count": 963,
         "offer_count": 2267,
         "positive_rate": 0.3057,
-        "pr_auc": 0.7714,
-        "brier_score": 0.1132,
+        "pr_auc": 0.772,
+        "brier_score": 0.1131,
         "top1_accuracy": 0.7864,
         "mrr": 0.8855
       }
@@ -295,19 +305,19 @@
   "top_shap_features": [
     {
       "feature": "is_earliest_slot_in_order",
-      "mean_absolute_shap": 0.4088
+      "mean_absolute_shap": 0.4093
     },
     {
       "feature": "hour_vs_order_max_hour",
-      "mean_absolute_shap": 0.2798
+      "mean_absolute_shap": 0.2802
     },
     {
       "feature": "is_latest_slot_in_order",
-      "mean_absolute_shap": 0.2362
+      "mean_absolute_shap": 0.2366
     },
     {
       "feature": "price_vs_order_mean",
-      "mean_absolute_shap": 0.0178
+      "mean_absolute_shap": 0.0177
     },
     {
       "feature": "lead_time_hours",
@@ -315,15 +325,11 @@
     },
     {
       "feature": "slot_start_hour",
-      "mean_absolute_shap": 0.0081
+      "mean_absolute_shap": 0.0084
     },
     {
       "feature": "slot_end_hour",
       "mean_absolute_shap": 0.002
-    },
-    {
-      "feature": "weather_surcharge",
-      "mean_absolute_shap": 0.0011
     },
     {
       "feature": "customer_region_North",
@@ -334,27 +340,27 @@
       "mean_absolute_shap": 0.0011
     },
     {
-      "feature": "shipping_mode_Express",
-      "mean_absolute_shap": 0.0011
-    },
-    {
       "feature": "is_weekend_slot",
       "mean_absolute_shap": 0.001
     },
     {
-      "feature": "vehicle_type_ev van",
+      "feature": "weather_condition_Stormy",
       "mean_absolute_shap": 0.001
     },
     {
       "feature": "customer_region_Central",
-      "mean_absolute_shap": 0.001
+      "mean_absolute_shap": 0.0009
     },
     {
       "feature": "carrier_blue dart",
       "mean_absolute_shap": 0.0009
     },
     {
-      "feature": "weather_condition_Stormy",
+      "feature": "vehicle_type_ev van",
+      "mean_absolute_shap": 0.0009
+    },
+    {
+      "feature": "weather_surcharge",
       "mean_absolute_shap": 0.0009
     },
     {
@@ -362,16 +368,20 @@
       "mean_absolute_shap": 0.0009
     },
     {
-      "feature": "is_weekend_order",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "product_category_Sports",
-      "mean_absolute_shap": 0.0009
-    },
-    {
       "feature": "customer_region_South",
       "mean_absolute_shap": 0.0009
+    },
+    {
+      "feature": "product_category_Grocery",
+      "mean_absolute_shap": 0.0008
+    },
+    {
+      "feature": "customer_region_West",
+      "mean_absolute_shap": 0.0008
+    },
+    {
+      "feature": "regional_slot_demand_7d",
+      "mean_absolute_shap": 0.0008
     }
   ],
   "synthetic_data_limitation": "The test split contains semi-synthetic choice events derived from simulated utility functions. Evaluation metrics reflect model fidelity to the generating process, not verified human checkout behavior."

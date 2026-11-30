@@ -39,7 +39,11 @@ from ml.config import (
     TEST_METRICS_FILE,
     WITHIN_ORDER_FEATURES,
 )
-from ml.training.train import engineer_within_order_features
+from ml.training.train import (
+    build_lr_pipeline,
+    engineer_within_order_features,
+    fit_transform_region_slot_median,
+)
 
 
 def evaluate_choice_sets(df: pd.DataFrame, scores: np.ndarray) -> Dict[str, float]:
@@ -98,10 +102,16 @@ def evaluate_test_set() -> Dict[str, Any]:
 
     print(f"Loading test split from {FINAL_DATASET_FILE}...")
     df = pd.read_parquet(FINAL_DATASET_FILE)
+    train_df = df[df["split"] == "train"].copy()
     test_df = df[df["split"] == "test"].copy()
 
+    # Recompute price_vs_region_slot_median using train-only medians (leak-free)
+    print("Applying train-only region-slot price medians to test split...")
+    train_df, test_df = fit_transform_region_slot_median(train_df, test_df)
+
     # Apply within-order contrast feature engineering (same as training pipeline)
-    print("Engineering within-order contrast features for test split...")
+    print("Engineering within-order contrast features for train & test splits...")
+    train_df = engineer_within_order_features(train_df)
     test_df = engineer_within_order_features(test_df)
 
     if len(test_df) == 0:
@@ -163,10 +173,24 @@ def evaluate_test_set() -> Dict[str, Any]:
     lowest_price_baseline = evaluate_rule_policy(test_df, "slot_price", ascending=True)
     highest_price_baseline = evaluate_rule_policy(test_df, "slot_price", ascending=False)
 
+    # Fit reproducible Logistic Regression baseline on train_df (zero test tuning)
+    lr_pipeline = build_lr_pipeline()
+    lr_pipeline.fit(train_df[MODEL_FEATURES], train_df[TARGET].values)
+    lr_test_proba = lr_pipeline.predict_proba(X_test)[:, 1]
+    lr_test_choice = evaluate_choice_sets(test_df, lr_test_proba)
+    lr_test_baseline = {
+        **lr_test_choice,
+        "pr_auc": float(round(average_precision_score(y_test, lr_test_proba), 4)),
+        "roc_auc": float(round(roc_auc_score(y_test, lr_test_proba), 4)),
+        "brier_score": float(round(brier_score_loss(y_test, lr_test_proba), 4)),
+        "log_loss": float(round(log_loss(y_test, np.clip(lr_test_proba, 1e-15, 1.0 - 1e-15)), 4)),
+    }
+
     print("\n3. Baseline Comparison on Test Set:")
     print(f"   Uniform Random:   Top-1={random_baseline['top1_accuracy']:.4f} | MRR={random_baseline['mean_reciprocal_rank']:.4f} | ChoiceLoss={random_baseline['choice_set_log_loss']:.4f}")
     print(f"   Lowest Price:     Top-1={lowest_price_baseline['top1_accuracy']:.4f} | MRR={lowest_price_baseline['mean_reciprocal_rank']:.4f}")
     print(f"   Highest Price:    Top-1={highest_price_baseline['top1_accuracy']:.4f} | MRR={highest_price_baseline['mean_reciprocal_rank']:.4f}")
+    print(f"   Logistic Reg:     Top-1={lr_test_baseline['top1_accuracy']:.4f} | MRR={lr_test_baseline['mean_reciprocal_rank']:.4f} | ChoiceLoss={lr_test_baseline['choice_set_log_loss']:.4f}")
     print(f"   Tuned Model:      Top-1={choice_metrics['top1_accuracy']:.4f} | MRR={choice_metrics['mean_reciprocal_rank']:.4f} | ChoiceLoss={choice_metrics['choice_set_log_loss']:.4f}")
 
     # 4. Threshold-dependent metrics
@@ -337,6 +361,7 @@ def evaluate_test_set() -> Dict[str, Any]:
             "uniform_random": random_baseline,
             "always_lowest_price": lowest_price_baseline,
             "always_highest_price": highest_price_baseline,
+            "logistic_regression": lr_test_baseline,
             "model_performance": {**choice_metrics, "pr_auc": pr_auc, "roc_auc": roc_auc, "brier_score": brier_score},
         },
         "threshold_metrics": {
@@ -403,7 +428,7 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | {baseline_pr_auc:.4f} | 0.2222 |
 | **Always Lowest Price Rule** | {lowest_price_baseline['top1_accuracy']:.4f} | {lowest_price_baseline['top2_accuracy']:.4f} | {lowest_price_baseline['mean_reciprocal_rank']:.4f} | N/A | N/A | N/A |
 | **Always Highest Price Rule** | {highest_price_baseline['top1_accuracy']:.4f} | {highest_price_baseline['top2_accuracy']:.4f} | {highest_price_baseline['mean_reciprocal_rank']:.4f} | N/A | N/A | N/A |
-| **Logistic Regression Baseline** | 0.7460 | 0.9089 | 0.8619 | 0.7072 | 0.7225 | 0.1335 |
+| **Logistic Regression Baseline** | {lr_test_baseline['top1_accuracy']:.4f} | {lr_test_baseline['top2_accuracy']:.4f} | {lr_test_baseline['mean_reciprocal_rank']:.4f} | {lr_test_baseline['choice_set_log_loss']:.4f} | {lr_test_baseline['pr_auc']:.4f} | {lr_test_baseline['brier_score']:.4f} |
 | **Tuned XGBoost v2 (Selected)** | **{choice_metrics['top1_accuracy']:.4f}** | **{choice_metrics['top2_accuracy']:.4f}** | **{choice_metrics['mean_reciprocal_rank']:.4f}** | **{choice_metrics['choice_set_log_loss']:.4f}** | **{pr_auc:.4f}** | **{brier_score:.4f}** |
 
 ---

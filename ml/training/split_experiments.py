@@ -41,6 +41,7 @@ from ml.training.train import (
     compute_choice_set_metrics,
     compute_row_level_metrics,
     engineer_within_order_features,
+    fit_transform_region_slot_median,
 )
 
 
@@ -81,6 +82,9 @@ def create_chronological_splits(
     # Verify chronological strict monotonicity
     assert train_df["order_date"].max() < val_df["order_date"].min()
     assert val_df["order_date"].max() < test_df["order_date"].min()
+
+    # Fit region-slot price medians strictly on train_df (zero val/test leakage)
+    train_df, val_df, test_df = fit_transform_region_slot_median(train_df, val_df, test_df)
 
     # Engineer within-order contrast features per split independently (zero leakage)
     train_df = engineer_within_order_features(train_df)

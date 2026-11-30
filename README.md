@@ -892,3 +892,75 @@ Potential extensions include:
 - A/B testing framework for pricing policies
 
 ---
+
+## Project Evolution, Pipeline Audit & Cross-Validation Record
+
+To preserve historical documentation above while ensuring complete code-to-documentation accuracy, this section documents the verified project evolution, pipeline audit findings, leak-free fixes, and cross-validation benchmarks from the actual codebase.
+
+### 1. Project Evolution Timeline (Initial Build to Audited Production)
+
+1. **Stage 1 — Source Profiling & Semi-Synthetic Dataset Construction (`ml/features/`)**
+   - Profiled 3 raw sources (`source_profiles.json`) and avoided invalid row-level joins across unrelated schemas.
+   - Cleaned 50,000 e-commerce orders down to a deterministic 30,000-order backbone (`clean_ecom_orders.py`, `random_state=42`).
+   - Built VRP spatial coordinate and 2-hour delivery-window templates (`prepare_vrp_templates.py`), plus smoothed carrier/vehicle distributions ignoring corrupted 1970 timestamps in `Delivery_Logistics.csv` (`build_operational_reference.py`).
+   - Generated 3 candidate slots per order (`90,000` rows in `delivery_slot_choice_events.parquet`) and simulated slot prices and multinomial logit choices (`generate_candidate_slots.py`, `generate_prices_and_labels.py`).
+   - Validated structural and behavioral invariants (`validate_final_dataset.py`, `validate_dataset_reliability.py`).
+2. **Stage 2 — Baseline Modeling (`v1.0`, 27 Raw Features)**
+   - Framed slot choice as binary classification over `(order, candidate_slot)` rows using 27 raw features (`RAW_MODEL_FEATURES`) on a 70/15/15 chronological split (Split B).
+   - Achieved `66.51%` Top-1 Choice Accuracy and `0.5843` PR-AUC, limited because rows lacked relative comparison against the other 2 candidate slots in the same order.
+3. **Stage 3 — Discrete-Choice Contrast Engineering (`v2.0`, 33 Features)**
+   - Added 6 within-order contrast features (`WITHIN_ORDER_FEATURES` in `ml/config.py` / `engineer_within_order_features` in `ml/training/train.py`) computed independently per split.
+   - Jumped Split B Top-1 Choice Accuracy to `73.90%` and PR-AUC to `0.7074`.
+4. **Stage 4 — Split Sensitivity, Multi-Algorithm Feature Analysis & R&D Hub (`v2.1`)**
+   - Benchmarked 5 chronological partitions (`ml/training/split_experiments.py` -> `split_experiments.json`), selecting **Split E (`85% / 7.5% / 7.5%` = 25,494 train / 2,239 val / 2,267 test orders)**.
+   - Ran 8 XGBoost hyperparameter trials (`hyperparameter_tuning.json`), selecting **Trial #6**, and launched the Model R&D Hub tab in `api/static/index.html`.
+5. **Stage 5 — ML Pipeline Audit & Leakage/CV Hardening (Current)**
+   - **Fixed `price_vs_region_slot_median` Leakage:** Added `fit_transform_region_slot_median` in `ml/training/train.py` (used across `train.py`, `evaluate_model.py`, `feature_selection.py`, and `split_experiments.py`) so `(customer_region, slot_start_hour)` price medians are fitted **strictly on training folds** and applied to validation/test splits.
+   - **Fixed Global Correlation Leakage:** Updated `ml/features/feature_selection.py` so `compute_correlation_matrix` runs strictly on `split == 'train'` rather than all 90,000 rows.
+   - **Added Pipeline-Based Chronological Group CV:** Implemented `run_chronological_group_cv` (5-fold expanding-window chronological CV grouped by `order_id` inside `train_df`), fitting medians, contrast features, and `ColumnTransformer` pipelines strictly per fold.
+   - **Fixed In-Sample Calibration Check:** Replaced fitting and evaluating `CalibratedClassifierCV` on `X_val` with out-of-sample `StratifiedGroupKFold(n_splits=3)` calibration fitted strictly on `train_df`.
+   - **Replaced Hardcoded Evaluation Baseline:** Updated `ml/evaluation/evaluate_model.py` to fit and evaluate the `LogisticRegression` pipeline live on the held-out Split E test set.
+
+### 2. Verified Implementation Details (Code-to-Doc Reconciliation)
+
+Several parameters and formulas evolved during development; the actual executed implementation in code is:
+
+| Component | Earlier README / Doc Note | Actual Verified Code & Artifacts |
+| :--- | :--- | :--- |
+| **Final Model & Version** | `xgb-v2.1.0`, `n_estimators=46, max_depth=4, lr=0.08` | `model_pipeline.joblib`: `XGBClassifier` Trial #6 (`max_depth=5, learning_rate=0.06, n_estimators=56, subsample=0.85, colsample_bytree=0.80, min_child_weight=2, reg_alpha=0.1, reg_lambda=1.5`); `model_metadata.json` records `model_version: "xgb-v2.0.0"`, `is_calibrated: false`. |
+| **Numeric Scaling** | `StandardScaler` on all numeric features | `LogisticRegression` uses `StandardScaler`; production `XGBClassifier` pipeline uses `("num", "passthrough", NUMERIC_FEATURES)` (`OneHotEncoder(handle_unknown="ignore")` for 6 categoricals). |
+| **Feature Selection Consensus** | Claimed `0.30*MI + 0.30*GBDT + 0.20*RF + 0.20*Lasso` | `ml/features/feature_selection.py` computes `0.35*norm_xgb + 0.25*norm_mi + 0.20*norm_rf + 0.20*norm_corr` (`|Pearson r|`); L1 Lasso is computed separately for support count (`lasso_l1_magnitude`). All 33 `MODEL_FEATURES` are retained (`Kept`). |
+| **Pricing Policy Objective (v4.0)** | Claimed conversion exponent `0.85` and `₹` currency | `ml/pricing/recommender.py` uses `_CONV_EXPONENT = 1.8`, `_UTIL_GAMMA = 3.5`, and context target reward `1 + 0.35 * exp(-4.0 * |p - p*| / p0)` with `$` formatting. |
+| **Split Benchmark Order Counts** | Split A `17,994` (`71.84%`), Split C `75/12.5/12.5` (`74.12%`) | `ml/artifacts/split_experiments.json`: Split A (`18,000` train orders, `74.56%`), Split B (`20,982`, `73.90%`), Split C `75/15/10` (`22,479`, `73.94%`), Split D (`23,985`, `73.94%`), Split E `85/7.5/7.5` (`25,494` train / `2,239` val / `2,267` test orders, `74.86%`). |
+| **Automated Test Suite** | 35 tests | **36 / 36 passing** (`pytest`), adding `test_region_slot_median_train_only_isolation` and CV metadata assertions. |
+
+### 3. Validated Cross-Validation & Held-Out Test Results
+
+#### 5-Fold Expanding-Window Chronological Group CV (Train Split Only, 25,494 Orders)
+
+Every fold enforces `max(fold_train.order_date) < min(fold_val.order_date)`, zero `order_id` overlap, train-only `price_vs_region_slot_median`, independent per-fold contrast engineering, and in-fold `ColumnTransformer` fitting (`ml/artifacts/model_metadata.json`):
+
+| Model Pipeline | Top-1 Accuracy | Top-2 Accuracy | MRR | Choice-Set Log Loss | PR-AUC | ROC-AUC | Brier Score |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Logistic Regression (OHE + StandardScaler)** | 0.7482 ± 0.0044 | 0.9388 ± 0.0042 | 0.8639 ± 0.0026 | **0.6990 ± 0.0088** | 0.7203 ± 0.0055 | **0.8503 ± 0.0025** | **0.1325 ± 0.0017** |
+| **Tuned XGBoost (Trial #6, Passthrough)** | 0.7482 ± 0.0044 | 0.9388 ± 0.0040 | 0.8639 ± 0.0026 | 0.7026 ± 0.0080 | 0.7205 ± 0.0037 | 0.8496 ± 0.0039 | 0.1330 ± 0.0016 |
+| **Sigmoid-Calibrated XGBoost (Inner 3-Fold Group CV)** | 0.7482 ± 0.0044 | 0.9388 ± 0.0042 | 0.8639 ± 0.0026 | 0.7074 ± 0.0080 | **0.7213 ± 0.0038** | 0.8501 ± 0.0036 | 0.1332 ± 0.0018 |
+
+#### Audited Held-Out Split E Test Set (`test_metrics.json`, 2,267 Orders / 6,801 Offers)
+
+| Model / Baseline | Top-1 Accuracy | Top-2 Accuracy | MRR | Choice-Set Log Loss | PR-AUC | ROC-AUC | Brier Score | Row Log Loss |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Uniform Random** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.5000 | 0.2222 | 0.6365 |
+| **Always Lowest Price** | 0.4296 | 0.8752 | 0.6940 | N/A | N/A | N/A | N/A | N/A |
+| **Always Highest Price** | 0.1054 | 0.5880 | 0.4840 | N/A | N/A | N/A | N/A | N/A |
+| **Logistic Regression (Live Fit on Train)** | **0.7486** | **0.9413** | **0.8645** | **0.6961** | 0.7178 | 0.8508 | **0.1322** | **0.4230** |
+| **Tuned XGBoost v2 (Production Artifact)** | **0.7486** | **0.9413** | **0.8645** | 0.6988 | **0.7218** | **0.8523** | 0.1327 | 0.4246 |
+
+### 4. Verified Methodological Findings & Technical Limitations
+
+1. **Label-Sampling Seed Artifact in Synthetic Generator:** In `ml/features/generate_prices_and_labels.py`, `select_one_per_order` passes a fixed `random_state=42` to `g.sample(n=1, weights="selection_probability_latent", random_state=42)` on every 3-row order group (sorted ascending by `slot_start_hour`). Because `RandomState(42)` draws the same uniform threshold (`~0.3745`) per order, selection strongly favors the middle slot over the earliest/latest slot—explaining why `is_latest_slot_in_order` has `r = -0.4080` despite positive `PEAK_PREFERENCE = 0.45`, and why Logistic Regression closely matches XGBoost on Top-1 accuracy.
+2. **Redundant / Zero-Variance Features Retained in 33-Feature Contract:** `slot_duration_hours` is constant (`2` across all 90,000 rows), `lead_time_hours == 24 + slot_start_hour` (`r = 1.000`), `peak_surcharge == 25 * is_peak_slot` (`r = 1.000`), and `regional_slot_demand_7d` uses a 7-row rolling count (`7.0` for 99.77% of rows) rather than a 7-calendar-day window. All 33 features are kept for API/schema stability; tree depth and `colsample_bytree` handle redundancy safely, while future real-data versions should prune zero-variance/collinear duplicates and fix the time-based rolling window.
+3. **Single-Slot Pricing Inference Approximation:** During `/v1/recommend-price`, candidate prices vary `slot_price`, `price_per_km`, `price_vs_region_slot_median`, and `price_vs_order_mean`, while `price_rank_in_order` and `norm_price_in_order` remain fixed at their input values when sibling slot prices are unavailable.
+4. **SHAP Fallback on Newer XGBoost:** In `ml/evaluation/evaluate_model.py`, `shap.TreeExplainer` fails on XGBoost's serialized `base_score` string format (`'[3.3333334E-1]'`) and automatically falls back to normalized XGBoost native `gain` importance (`ml/artifacts/feature_importance.json`).
+
+---

@@ -13,7 +13,7 @@ v2.0: Adds within-order contrast features (price_vs_order_mean, price_rank_in_or
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 import joblib
 import numpy as np
@@ -21,10 +21,6 @@ import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-try:
-    from sklearn.frozen import FrozenEstimator
-except ImportError:
-    FrozenEstimator = None
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
@@ -49,6 +45,71 @@ from ml.config import (
     TARGET,
     WITHIN_ORDER_FEATURES,
 )
+
+
+def fit_transform_region_slot_median(
+    train_df: pd.DataFrame, *other_dfs: pd.DataFrame
+) -> Tuple[pd.DataFrame, ...]:
+    """
+    Fit (customer_region, slot_start_hour) -> median(slot_price) strictly on train_df
+    and recompute price_vs_region_slot_median on train_df and any evaluation/test splits.
+    Falls back to the global training median if a (region, hour) pair is unseen in train_df.
+    """
+    train_medians = train_df.groupby(
+        ["customer_region", "slot_start_hour"]
+    )["slot_price"].median()
+    global_median = float(train_df["slot_price"].median())
+
+    transformed = []
+    for part in (train_df, *other_dfs):
+        out = part.copy()
+        idx = pd.MultiIndex.from_frame(out[["customer_region", "slot_start_hour"]])
+        mapped = train_medians.reindex(idx).to_numpy(dtype=float)
+        mapped = np.where(np.isnan(mapped), global_median, mapped)
+        out["price_vs_region_slot_median"] = np.round(
+            out["slot_price"].to_numpy(dtype=float) - mapped, 2
+        )
+        transformed.append(out)
+
+    return tuple(transformed)
+
+
+def build_lr_pipeline() -> Pipeline:
+    """Build reproducible Logistic Regression preprocessing + classifier pipeline."""
+    lr_preprocessor = ColumnTransformer(
+        transformers=[
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
+            ("num", StandardScaler(), NUMERIC_FEATURES),
+        ],
+        remainder="drop",
+    )
+    return Pipeline(
+        steps=[
+            ("preprocessor", lr_preprocessor),
+            ("classifier", LogisticRegression(C=1.0, max_iter=1000, random_state=RANDOM_SEED, solver="lbfgs")),
+        ]
+    )
+
+
+def build_xgb_preprocessor() -> ColumnTransformer:
+    """Build reproducible XGBoost ColumnTransformer (OHE categoricals, passthrough numerics)."""
+    return ColumnTransformer(
+        transformers=[
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
+            ("num", "passthrough", NUMERIC_FEATURES),
+        ],
+        remainder="drop",
+    )
+
+
+def build_xgb_pipeline(xgb_params: Dict[str, Any]) -> Pipeline:
+    """Build full end-to-end XGBoost preprocessing + classifier pipeline."""
+    return Pipeline(
+        steps=[
+            ("preprocessor", build_xgb_preprocessor()),
+            ("classifier", XGBClassifier(**xgb_params)),
+        ]
+    )
 
 
 def engineer_within_order_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -86,8 +147,8 @@ def engineer_within_order_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Load final Parquet dataset, engineer within-order features, and verify
-    chronological splits and zero leakage.
+    Load final Parquet dataset, verify chronological splits and zero leakage,
+    then fit train-only transformations (region-slot median & within-order contrasts).
     """
     print(f"Loading final dataset from {FINAL_DATASET_FILE}...")
     df = pd.read_parquet(FINAL_DATASET_FILE)
@@ -104,27 +165,6 @@ def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     expected_splits = {"train", "validation", "test"}
     if not expected_splits.issubset(splits):
         raise ValueError(f"Missing required splits. Found: {splits}")
-
-    # Engineer within-order features per split (leak-free: no cross-split group stats)
-    print("Engineering within-order contrast features (per-split, leak-free)...")
-    split_dfs = []
-    for split_name in ["train", "validation", "test"]:
-        split_df = df[df["split"] == split_name].copy()
-        split_df = engineer_within_order_features(split_df)
-        split_dfs.append(split_df)
-    df = pd.concat(split_dfs).sort_index()
-
-    # Check forbidden features are excluded from MODEL_FEATURES
-    forbidden_in_features = set(MODEL_FEATURES) & set(FORBIDDEN_MODEL_FEATURES)
-    if forbidden_in_features:
-        raise ValueError(
-            f"Target leakage! Forbidden columns in MODEL_FEATURES: {forbidden_in_features}"
-        )
-
-    # Verify all MODEL_FEATURES are now present
-    missing = [f for f in MODEL_FEATURES if f not in df.columns]
-    if missing:
-        raise ValueError(f"Missing engineered features in DataFrame: {missing}")
 
     train_df = df[df["split"] == "train"].copy()
     val_df = df[df["split"] == "validation"].copy()
@@ -146,6 +186,29 @@ def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
 
     if train_max_date >= val_min_date or val_max_date >= test_min_date:
         raise ValueError("Chronological split dates overlap!")
+
+    # Recompute price_vs_region_slot_median strictly from training split medians (zero val/test leakage)
+    print("Fitting region-slot price medians on training split only (leak-free)...")
+    train_df, val_df, test_df = fit_transform_region_slot_median(train_df, val_df, test_df)
+
+    # Engineer within-order features per split (leak-free: no cross-split group stats)
+    print("Engineering within-order contrast features (per-split, leak-free)...")
+    train_df = engineer_within_order_features(train_df)
+    val_df = engineer_within_order_features(val_df)
+    test_df = engineer_within_order_features(test_df)
+
+    # Check forbidden features are excluded from MODEL_FEATURES
+    forbidden_in_features = set(MODEL_FEATURES) & set(FORBIDDEN_MODEL_FEATURES)
+    if forbidden_in_features:
+        raise ValueError(
+            f"Target leakage! Forbidden columns in MODEL_FEATURES: {forbidden_in_features}"
+        )
+
+    # Verify all MODEL_FEATURES are now present
+    for s_df in (train_df, val_df, test_df):
+        missing = [f for f in MODEL_FEATURES if f not in s_df.columns]
+        if missing:
+            raise ValueError(f"Missing engineered features in DataFrame: {missing}")
 
     # Verify every order has exactly 3 candidates and exactly 1 selected
     for s_name, s_df in [("Train", train_df), ("Validation", val_df), ("Test", test_df)]:
@@ -228,8 +291,165 @@ def compute_row_level_metrics(
     }
 
 
+def run_chronological_group_cv(
+    raw_train_df: pd.DataFrame,
+    xgb_params: Dict[str, Any],
+    n_splits: int = 5,
+) -> Dict[str, Any]:
+    """
+    Perform leak-free expanding-window Chronological Group Cross-Validation
+    strictly within the training split (never touching validation or test splits).
+
+    Within every fold:
+    1. Unique orders are partitioned by calendar day boundaries (zero order overlap,
+       strictly monotonic dates: max(fold_train.order_date) < min(fold_val.order_date)).
+    2. price_vs_region_slot_median is fitted strictly on fold_train and applied to fold_val.
+    3. Within-order contrast features are engineered independently per fold.
+    4. Full sklearn Pipelines (ColumnTransformer + classifier) are fitted only on fold_train.
+    """
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    order_dates = (
+        raw_train_df[["order_id", "order_date"]]
+        .drop_duplicates()
+        .sort_values(["order_date", "order_id"])
+        .reset_index(drop=True)
+    )
+    unique_dates = np.sort(order_dates["order_date"].unique())
+    n_blocks = n_splits + 1
+    date_blocks = np.array_split(unique_dates, n_blocks)
+
+    folds_summary: List[Dict[str, Any]] = []
+    lr_fold_metrics: List[Dict[str, float]] = []
+    xgb_fold_metrics: List[Dict[str, float]] = []
+    cal_fold_metrics: List[Dict[str, float]] = []
+
+    print(f"\n6. Running {n_splits}-fold expanding-window Chronological Group CV (train split only)...")
+    for fold_idx in range(1, n_splits + 1):
+        train_cutoff_date = pd.Timestamp(date_blocks[fold_idx - 1][-1])
+        val_start_date = pd.Timestamp(date_blocks[fold_idx][0])
+        val_end_date = pd.Timestamp(date_blocks[fold_idx][-1])
+
+        fold_train_raw = raw_train_df[raw_train_df["order_date"] <= train_cutoff_date].copy()
+        fold_val_raw = raw_train_df[
+            (raw_train_df["order_date"] >= val_start_date)
+            & (raw_train_df["order_date"] <= val_end_date)
+        ].copy()
+
+        if fold_train_raw["order_date"].max() >= fold_val_raw["order_date"].min():
+            raise ValueError(f"CV Fold {fold_idx} chronological boundary violation!")
+        if set(fold_train_raw["order_id"]) & set(fold_val_raw["order_id"]):
+            raise ValueError(f"CV Fold {fold_idx} order_id overlap detected!")
+
+        # Leak-free per-fold transformations
+        fold_train, fold_val = fit_transform_region_slot_median(fold_train_raw, fold_val_raw)
+        fold_train = engineer_within_order_features(fold_train)
+        fold_val = engineer_within_order_features(fold_val)
+
+        X_f_tr = fold_train[MODEL_FEATURES]
+        y_f_tr = fold_train[TARGET].values
+        X_f_va = fold_val[MODEL_FEATURES]
+        y_f_va = fold_val[TARGET].values
+        f_baseline_pr = float(np.mean(y_f_va))
+
+        # Pipeline 1: Logistic Regression
+        lr_pipe = build_lr_pipeline()
+        lr_pipe.fit(X_f_tr, y_f_tr)
+        lr_probs = lr_pipe.predict_proba(X_f_va)[:, 1]
+        lr_m = {**compute_row_level_metrics(y_f_va, lr_probs, f_baseline_pr), **compute_choice_set_metrics(fold_val, lr_probs)}
+        lr_fold_metrics.append(lr_m)
+
+        # Pipeline 2: Tuned XGBoost
+        xgb_pipe = build_xgb_pipeline(xgb_params)
+        xgb_pipe.fit(X_f_tr, y_f_tr)
+        xgb_probs = xgb_pipe.predict_proba(X_f_va)[:, 1]
+        xgb_m = {**compute_row_level_metrics(y_f_va, xgb_probs, f_baseline_pr), **compute_choice_set_metrics(fold_val, xgb_probs)}
+        xgb_fold_metrics.append(xgb_m)
+
+        # Pipeline 3: Sigmoid-Calibrated XGBoost (calibrated strictly inside fold_train via StratifiedGroupKFold)
+        inner_cv = list(StratifiedGroupKFold(n_splits=3).split(X_f_tr, y_f_tr, groups=fold_train["order_id"]))
+        cal_pipe = Pipeline(
+            steps=[
+                ("preprocessor", build_xgb_preprocessor()),
+                ("classifier", CalibratedClassifierCV(XGBClassifier(**xgb_params), method="sigmoid", cv=inner_cv)),
+            ]
+        )
+        cal_pipe.fit(X_f_tr, y_f_tr)
+        cal_probs = cal_pipe.predict_proba(X_f_va)[:, 1]
+        cal_m = {**compute_row_level_metrics(y_f_va, cal_probs, f_baseline_pr), **compute_choice_set_metrics(fold_val, cal_probs)}
+        cal_fold_metrics.append(cal_m)
+
+        folds_summary.append({
+            "fold": fold_idx,
+            "train_orders": int(fold_train["order_id"].nunique()),
+            "val_orders": int(fold_val["order_id"].nunique()),
+            "train_date_range": f"{fold_train['order_date'].min().date()} to {fold_train['order_date'].max().date()}",
+            "val_date_range": f"{fold_val['order_date'].min().date()} to {fold_val['order_date'].max().date()}",
+            "logistic_regression": lr_m,
+            "xgboost_tuned": xgb_m,
+            "xgboost_calibrated": cal_m,
+        })
+        print(
+            f"   Fold {fold_idx} ({fold_val['order_id'].nunique():,} val orders): "
+            f"XGB Top-1={xgb_m['top1_accuracy']:.4f}, PR-AUC={xgb_m['pr_auc']:.4f}, ChoiceLoss={xgb_m['choice_set_log_loss']:.4f} | "
+            f"LR Top-1={lr_m['top1_accuracy']:.4f}, ChoiceLoss={lr_m['choice_set_log_loss']:.4f}"
+        )
+
+    def _aggregate(records: List[Dict[str, float]]) -> Dict[str, Dict[str, float]]:
+        keys = ["top1_accuracy", "top2_accuracy", "mean_reciprocal_rank", "choice_set_log_loss", "pr_auc", "roc_auc", "brier_score", "log_loss"]
+        agg = {}
+        for k in keys:
+            vals = [r[k] for r in records]
+            agg[k] = {
+                "mean": round(float(np.mean(vals)), 4),
+                "std": round(float(np.std(vals, ddof=1)), 4) if len(vals) > 1 else 0.0,
+            }
+        return agg
+
+    cv_summary = {
+        "strategy": f"{n_splits}-Fold Expanding-Window Chronological Group CV (order_id grouped, train split only)",
+        "n_splits": n_splits,
+        "leakage_guarantees": [
+            "Strict calendar-day cutoff between fold_train and fold_val",
+            "Zero order_id overlap across folds",
+            "price_vs_region_slot_median fitted strictly on fold_train",
+            "Within-order contrast features computed independently per fold",
+            "ColumnTransformer preprocessing fitted strictly inside each fold pipeline",
+        ],
+        "aggregate_metrics": {
+            "logistic_regression": _aggregate(lr_fold_metrics),
+            "xgboost_tuned": _aggregate(xgb_fold_metrics),
+            "xgboost_calibrated": _aggregate(cal_fold_metrics),
+        },
+        "folds": folds_summary,
+    }
+
+    xgb_agg = cv_summary["aggregate_metrics"]["xgboost_tuned"]
+    lr_agg = cv_summary["aggregate_metrics"]["logistic_regression"]
+    cal_agg = cv_summary["aggregate_metrics"]["xgboost_calibrated"]
+    print(
+        f"   CV Summary (XGBoost):  Top-1={xgb_agg['top1_accuracy']['mean']:.4f}±{xgb_agg['top1_accuracy']['std']:.4f}, "
+        f"PR-AUC={xgb_agg['pr_auc']['mean']:.4f}±{xgb_agg['pr_auc']['std']:.4f}, "
+        f"ChoiceLoss={xgb_agg['choice_set_log_loss']['mean']:.4f}±{xgb_agg['choice_set_log_loss']['std']:.4f}"
+    )
+    print(
+        f"   CV Summary (LogReg):   Top-1={lr_agg['top1_accuracy']['mean']:.4f}±{lr_agg['top1_accuracy']['std']:.4f}, "
+        f"PR-AUC={lr_agg['pr_auc']['mean']:.4f}±{lr_agg['pr_auc']['std']:.4f}, "
+        f"ChoiceLoss={lr_agg['choice_set_log_loss']['mean']:.4f}±{lr_agg['choice_set_log_loss']['std']:.4f}"
+    )
+    print(
+        f"   CV Summary (Cal-XGB):  Top-1={cal_agg['top1_accuracy']['mean']:.4f}±{cal_agg['top1_accuracy']['std']:.4f}, "
+        f"PR-AUC={cal_agg['pr_auc']['mean']:.4f}±{cal_agg['pr_auc']['std']:.4f}, "
+        f"ChoiceLoss={cal_agg['choice_set_log_loss']['mean']:.4f}±{cal_agg['choice_set_log_loss']['std']:.4f}"
+    )
+    return cv_summary
+
+
 def train_models() -> Dict[str, Any]:
-    """Train baseline models and tuned XGBoost, validate on validation split, and save winning artifact."""
+    """Train baseline models and tuned XGBoost, validate via chronological CV & validation split, and save winning artifact."""
+    raw_df = pd.read_parquet(FINAL_DATASET_FILE)
+    raw_train_df = raw_df[raw_df["split"] == "train"].copy()
+
     train_df, val_df, test_df = load_and_verify_data()
 
     X_train = train_df[MODEL_FEATURES]
@@ -273,19 +493,7 @@ def train_models() -> Dict[str, Any]:
 
     # 4. Logistic Regression Baseline
     print("\n4. Training Logistic Regression baseline...")
-    lr_preprocessor = ColumnTransformer(
-        transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
-            ("num", StandardScaler(), NUMERIC_FEATURES),
-        ],
-        remainder="drop",
-    )
-    lr_pipeline = Pipeline(
-        steps=[
-            ("preprocessor", lr_preprocessor),
-            ("classifier", LogisticRegression(C=1.0, max_iter=1000, random_state=RANDOM_SEED, solver="lbfgs")),
-        ]
-    )
+    lr_pipeline = build_lr_pipeline()
     lr_pipeline.fit(X_train, y_train)
     lr_val_proba = lr_pipeline.predict_proba(X_val)[:, 1]
     lr_row = compute_row_level_metrics(y_val, lr_val_proba, val_baseline_pr_auc)
@@ -295,13 +503,7 @@ def train_models() -> Dict[str, Any]:
 
     # 5. Tuned XGBoost Candidate Model (with validation early stopping)
     print("\n5. Training Tuned XGBoost candidate models (expanded search)...")
-    xgb_preprocessor = ColumnTransformer(
-        transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CATEGORICAL_FEATURES),
-            ("num", "passthrough", NUMERIC_FEATURES),
-        ],
-        remainder="drop",
-    )
+    xgb_preprocessor = build_xgb_preprocessor()
 
     X_train_trans = xgb_preprocessor.fit_transform(X_train)
     X_val_trans = xgb_preprocessor.transform(X_val)
@@ -397,15 +599,8 @@ def train_models() -> Dict[str, Any]:
 
     final_params = dict(best_xgb_params)
     final_params["n_estimators"] = best_n_trees
-    final_xgb = XGBClassifier(**final_params)
-    final_xgb.fit(X_train_trans, y_train)
-
-    final_pipeline = Pipeline(
-        steps=[
-            ("preprocessor", xgb_preprocessor),
-            ("classifier", final_xgb),
-        ]
-    )
+    final_pipeline = build_xgb_pipeline(final_params)
+    final_pipeline.fit(X_train, y_train)
 
     xgb_val_proba = final_pipeline.predict_proba(X_val)[:, 1]
     xgb_row = compute_row_level_metrics(y_val, xgb_val_proba, val_baseline_pr_auc)
@@ -413,20 +608,20 @@ def train_models() -> Dict[str, Any]:
     print(f"   Row PR-AUC:     {xgb_row['pr_auc']:.4f} | ROC-AUC: {xgb_row['roc_auc']:.4f} | Brier: {xgb_row['brier_score']:.4f}")
     print(f"   Top-1 Accuracy: {xgb_choice['top1_accuracy']:.4f} | MRR: {xgb_choice['mean_reciprocal_rank']:.4f} | Choice Log Loss: {xgb_choice['choice_set_log_loss']:.4f}")
 
-    # 6. Probability Calibration check on validation split
-    print("\n6. Checking probability calibration on validation split...")
-    if FrozenEstimator is not None:
-        calibrated_pipeline = CalibratedClassifierCV(
-            estimator=FrozenEstimator(final_pipeline),
-            method="sigmoid",
-        )
-    else:
-        calibrated_pipeline = CalibratedClassifierCV(
-            estimator=final_pipeline,
-            method="sigmoid",
-            cv="prefit",
-        )
-    calibrated_pipeline.fit(X_val, y_val)
+    # 6. Pipeline-based Chronological Group Cross-Validation (leak-free on train split)
+    cv_summary = run_chronological_group_cv(raw_train_df, final_params, n_splits=5)
+
+    # 7. Out-of-sample Probability Calibration check (fitted strictly on train_df via StratifiedGroupKFold)
+    print("\n7. Checking probability calibration (fitted strictly on train_df, evaluated on val_df)...")
+    from sklearn.model_selection import StratifiedGroupKFold
+    cal_inner_cv = list(StratifiedGroupKFold(n_splits=3).split(X_train, y_train, groups=train_df["order_id"]))
+    calibrated_pipeline = Pipeline(
+        steps=[
+            ("preprocessor", build_xgb_preprocessor()),
+            ("classifier", CalibratedClassifierCV(XGBClassifier(**final_params), method="sigmoid", cv=cal_inner_cv)),
+        ]
+    )
+    calibrated_pipeline.fit(X_train, y_train)
     cal_val_proba = calibrated_pipeline.predict_proba(X_val)[:, 1]
     cal_row = compute_row_level_metrics(y_val, cal_val_proba, val_baseline_pr_auc)
     cal_choice = compute_choice_set_metrics(val_df, cal_val_proba)
@@ -471,6 +666,7 @@ def train_models() -> Dict[str, Any]:
         "train_rows": len(train_df),
         "validation_rows": len(val_df),
         "test_rows": len(test_df),
+        "cross_validation": cv_summary,
         "validation_comparison": {
             "uniform_random": {**random_row_metrics, **random_choice_metrics},
             "lowest_price_rule": lowest_price_choice,
@@ -486,8 +682,8 @@ def train_models() -> Dict[str, Any]:
         "engineering_notes": (
             "v2.0 adds 6 within-order contrast features: price_vs_order_mean, price_rank_in_order, "
             "norm_price_in_order, hour_vs_order_max_hour, is_latest_slot_in_order, "
-            "is_earliest_slot_in_order. These encode relative slot attractiveness within the "
-            "3-candidate choice set, significantly improving Top-1 choice accuracy and MRR."
+            "is_earliest_slot_in_order. Pipeline fits region-slot price medians strictly on train "
+            "and validates robustness via 5-fold expanding-window chronological group CV."
         ),
         "limitations_caveat": (
             "Model is trained on semi-synthetic slot-choice data. Predicted probabilities "

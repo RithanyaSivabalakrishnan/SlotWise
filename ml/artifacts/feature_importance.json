@@ -4,19 +4,19 @@
   "top_features": [
     {
       "feature": "is_earliest_slot_in_order",
-      "mean_absolute_shap": 0.4088
+      "mean_absolute_shap": 0.4093
     },
     {
       "feature": "hour_vs_order_max_hour",
-      "mean_absolute_shap": 0.2798
+      "mean_absolute_shap": 0.2802
     },
     {
       "feature": "is_latest_slot_in_order",
-      "mean_absolute_shap": 0.2362
+      "mean_absolute_shap": 0.2366
     },
     {
       "feature": "price_vs_order_mean",
-      "mean_absolute_shap": 0.0178
+      "mean_absolute_shap": 0.0177
     },
     {
       "feature": "lead_time_hours",
@@ -24,15 +24,11 @@
     },
     {
       "feature": "slot_start_hour",
-      "mean_absolute_shap": 0.0081
+      "mean_absolute_shap": 0.0084
     },
     {
       "feature": "slot_end_hour",
       "mean_absolute_shap": 0.002
-    },
-    {
-      "feature": "weather_surcharge",
-      "mean_absolute_shap": 0.0011
     },
     {
       "feature": "customer_region_North",
@@ -43,27 +39,27 @@
       "mean_absolute_shap": 0.0011
     },
     {
-      "feature": "shipping_mode_Express",
-      "mean_absolute_shap": 0.0011
-    },
-    {
       "feature": "is_weekend_slot",
       "mean_absolute_shap": 0.001
     },
     {
-      "feature": "vehicle_type_ev van",
+      "feature": "weather_condition_Stormy",
       "mean_absolute_shap": 0.001
     },
     {
       "feature": "customer_region_Central",
-      "mean_absolute_shap": 0.001
+      "mean_absolute_shap": 0.0009
     },
     {
       "feature": "carrier_blue dart",
       "mean_absolute_shap": 0.0009
     },
     {
-      "feature": "weather_condition_Stormy",
+      "feature": "vehicle_type_ev van",
+      "mean_absolute_shap": 0.0009
+    },
+    {
+      "feature": "weather_surcharge",
       "mean_absolute_shap": 0.0009
     },
     {
@@ -71,16 +67,20 @@
       "mean_absolute_shap": 0.0009
     },
     {
-      "feature": "is_weekend_order",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "product_category_Sports",
-      "mean_absolute_shap": 0.0009
-    },
-    {
       "feature": "customer_region_South",
       "mean_absolute_shap": 0.0009
+    },
+    {
+      "feature": "product_category_Grocery",
+      "mean_absolute_shap": 0.0008
+    },
+    {
+      "feature": "customer_region_West",
+      "mean_absolute_shap": 0.0008
+    },
+    {
+      "feature": "regional_slot_demand_7d",
+      "mean_absolute_shap": 0.0008
     }
   ],
   "lead_time_audit": {

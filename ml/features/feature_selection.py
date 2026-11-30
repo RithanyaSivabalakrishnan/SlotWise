@@ -35,7 +35,10 @@ from ml.config import (
     TARGET,
     WITHIN_ORDER_FEATURES,
 )
-from ml.training.train import engineer_within_order_features
+from ml.training.train import (
+    engineer_within_order_features,
+    fit_transform_region_slot_median,
+)
 
 
 def compute_correlation_matrix(df: pd.DataFrame) -> Dict[str, Any]:
@@ -92,16 +95,17 @@ def compute_correlation_matrix(df: pd.DataFrame) -> Dict[str, Any]:
     return matrix_data
 
 
-def run_algorithmic_feature_selection(df: pd.DataFrame) -> Dict[str, Any]:
+def run_algorithmic_feature_selection(train_df: pd.DataFrame) -> Dict[str, Any]:
     """
-    Run multi-algorithm feature selection on the train split:
+    Run multi-algorithm feature selection strictly on the train split:
     - Mutual Information
     - Random Forest Gini Importance
     - XGBoost Gain Importance
     - L1-penalized Lasso Coefficients
     """
     print("Running algorithmic feature selection...")
-    train_df = df[df["split"] == "train"].copy()
+    if "split" in train_df.columns:
+        train_df = train_df[train_df["split"] == "train"].copy()
 
     X_raw = train_df[MODEL_FEATURES]
     y = train_df[TARGET].values
@@ -283,19 +287,21 @@ def run_algorithmic_feature_selection(df: pd.DataFrame) -> Dict[str, Any]:
 def main():
     print(f"Loading data from {FINAL_DATASET_FILE}...")
     df = pd.read_parquet(FINAL_DATASET_FILE)
-    df = engineer_within_order_features(df)
+    train_df = df[df["split"] == "train"].copy()
+    (train_df,) = fit_transform_region_slot_median(train_df)
+    train_df = engineer_within_order_features(train_df)
 
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
-    # 1. Correlation Matrix
-    corr_matrix = compute_correlation_matrix(df)
+    # 1. Correlation Matrix (computed strictly on train split to prevent val/test leakage)
+    corr_matrix = compute_correlation_matrix(train_df)
     corr_file = ARTIFACTS / "feature_correlation.json"
     with open(corr_file, "w", encoding="utf-8") as f:
         json.dump(corr_matrix, f, indent=2)
-    print(f"Saved correlation matrix to {corr_file}")
+    print(f"Saved correlation matrix (train split only) to {corr_file}")
 
-    # 2. Algorithmic Feature Selection
-    selection_results = run_algorithmic_feature_selection(df)
+    # 2. Algorithmic Feature Selection (train split only)
+    selection_results = run_algorithmic_feature_selection(train_df)
     selection_file = ARTIFACTS / "feature_selection_results.json"
     with open(selection_file, "w", encoding="utf-8") as f:
         json.dump(selection_results, f, indent=2)

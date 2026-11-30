@@ -92,3 +92,20 @@ def test_forbidden_feature_leakage_exclusion():
     assert len(forbidden_leak) == 0, (
         f"Target leakage detected! Forbidden columns found in MODEL_FEATURES: {forbidden_leak}"
     )
+
+
+def test_region_slot_median_train_only_isolation(dataset):
+    """Verify fit_transform_region_slot_median uses strictly training-split statistics."""
+    from ml.training.train import fit_transform_region_slot_median
+
+    train_sub = dataset[dataset["split"] == "train"].iloc[:300].copy()
+    test_sub_a = dataset[dataset["split"] == "test"].iloc[:150].copy()
+    test_sub_b = test_sub_a.copy()
+    test_sub_b["slot_price"] = test_sub_b["slot_price"] * 10.0
+
+    tr_a, _ = fit_transform_region_slot_median(train_sub, test_sub_a)
+    tr_b, _ = fit_transform_region_slot_median(train_sub, test_sub_b)
+    pd.testing.assert_series_equal(
+        tr_a["price_vs_region_slot_median"],
+        tr_b["price_vs_region_slot_median"],
+    )

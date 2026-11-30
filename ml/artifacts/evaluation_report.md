@@ -1,6 +1,6 @@
 # SlotWise Model Evaluation & Audit Report
 
-**Evaluation Timestamp (UTC):** 2026-11-06T14:30:42.614190+00:00  
+**Evaluation Timestamp (UTC):** 2026-11-30T14:19:21.288323+00:00  
 **Evaluated Split:** Held-out Test Set (`split == 'test'`)  
 **Split Time Period:** 2025-09-16 to 2025-12-31  
 **Sample Size:** 6,801 candidate slot offers (2,267 unique orders, 3 candidates per order)  
@@ -17,8 +17,8 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | **Choice Ranking** | **Top-1 Choice Accuracy** | **0.7486** | 0.3333 (Random) | Best candidate chosen in **74.9%** of orders |
 | **Choice Ranking** | **Top-2 Choice Accuracy** | **0.9413** | 0.6667 (Random) | Actual chosen slot is in top-2 in **94.1%** of orders |
 | **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.8645** | 0.6111 (Random) | High ranking efficiency across candidates |
-| **Choice Calibration** | **Choice-Set Log Loss** | **0.6989** | 1.0986 (Random) | Substantial reduction in normalized choice entropy |
-| **Row Classification** | **PR-AUC (Primary)** | **0.7208** | 0.3333 (Random) | Strong discriminative lift of +0.3875 over prior |
+| **Choice Calibration** | **Choice-Set Log Loss** | **0.6988** | 1.0986 (Random) | Substantial reduction in normalized choice entropy |
+| **Row Classification** | **PR-AUC (Primary)** | **0.7218** | 0.3333 (Random) | Strong discriminative lift of +0.3885 over prior |
 | **Row Classification** | **ROC-AUC** | **0.8523** | 0.5000 (Random) | High global separability |
 | **Row Calibration** | **Brier Score** | **0.1327** | 0.2222 (Random) | Low mean squared error of predicted probabilities |
 
@@ -31,8 +31,8 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.2222 |
 | **Always Lowest Price Rule** | 0.4296 | 0.8752 | 0.6940 | N/A | N/A | N/A |
 | **Always Highest Price Rule** | 0.1054 | 0.5880 | 0.4840 | N/A | N/A | N/A |
-| **Logistic Regression Baseline** | 0.7460 | 0.9089 | 0.8619 | 0.7072 | 0.7225 | 0.1335 |
-| **Tuned XGBoost v2 (Selected)** | **0.7486** | **0.9413** | **0.8645** | **0.6989** | **0.7208** | **0.1327** |
+| **Logistic Regression Baseline** | 0.7486 | 0.9413 | 0.8645 | 0.6961 | 0.7178 | 0.1322 |
+| **Tuned XGBoost v2 (Selected)** | **0.7486** | **0.9413** | **0.8645** | **0.6988** | **0.7218** | **0.1327** |
 
 ---
 
@@ -54,41 +54,41 @@ To verify that model performance is consistent and does not decay over time or a
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Early Test (2025-09-16 to 2025-11-07) | 1,123 | 3,369 | 0.3333 | 0.7189 | 0.1353 | 0.7427 | 0.8605 |
-| Late Test (2025-11-07 to 2025-12-31) | 1,144 | 3,432 | 0.3333 | 0.7228 | 0.1301 | 0.7544 | 0.8684 |
+| Early Test (2025-09-16 to 2025-11-07) | 1,123 | 3,369 | 0.3333 | 0.7202 | 0.1353 | 0.7427 | 0.8605 |
+| Late Test (2025-11-07 to 2025-12-31) | 1,144 | 3,432 | 0.3333 | 0.7237 | 0.1300 | 0.7544 | 0.8684 |
 
 ### Customer Region
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Central | 482 | 1,446 | 0.3333 | 0.7095 | 0.1333 | 0.7448 | 0.8655 |
-| East | 447 | 1,341 | 0.3333 | 0.7113 | 0.1341 | 0.7472 | 0.8620 |
-| North | 458 | 1,374 | 0.3333 | 0.7455 | 0.1309 | 0.7511 | 0.8657 |
-| South | 435 | 1,305 | 0.3333 | 0.7037 | 0.1371 | 0.7356 | 0.8582 |
-| West | 445 | 1,335 | 0.3333 | 0.7415 | 0.1280 | 0.7640 | 0.8708 |
+| Central | 482 | 1,446 | 0.3333 | 0.7136 | 0.1333 | 0.7448 | 0.8655 |
+| East | 447 | 1,341 | 0.3333 | 0.7117 | 0.1341 | 0.7472 | 0.8620 |
+| North | 458 | 1,374 | 0.3333 | 0.7402 | 0.1309 | 0.7511 | 0.8657 |
+| South | 435 | 1,305 | 0.3333 | 0.7026 | 0.1372 | 0.7356 | 0.8582 |
+| West | 445 | 1,335 | 0.3333 | 0.7484 | 0.1279 | 0.7640 | 0.8708 |
 
 ### Shipping Mode
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Express | 669 | 2,007 | 0.3333 | 0.7625 | 0.1202 | 0.7818 | 0.8817 |
-| Same Day | 222 | 666 | 0.3333 | 0.7157 | 0.1359 | 0.7387 | 0.8596 |
-| Standard | 1,376 | 4,128 | 0.3333 | 0.7018 | 0.1382 | 0.7340 | 0.8570 |
+| Express | 669 | 2,007 | 0.3333 | 0.7613 | 0.1202 | 0.7818 | 0.8817 |
+| Same Day | 222 | 666 | 0.3333 | 0.7195 | 0.1358 | 0.7387 | 0.8596 |
+| Standard | 1,376 | 4,128 | 0.3333 | 0.7026 | 0.1382 | 0.7340 | 0.8570 |
 
 ### Peak vs Off-Peak
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 | 2,267 | 4,221 | 0.4428 | 0.6926 | 0.1743 | N/A | N/A |
-| 1 | 2,267 | 2,580 | 0.1543 | 0.6622 | 0.0646 | N/A | N/A |
+| 0 | 2,267 | 4,221 | 0.4428 | 0.6921 | 0.1743 | N/A | N/A |
+| 1 | 2,267 | 2,580 | 0.1543 | 0.6737 | 0.0646 | N/A | N/A |
 
 ### Slot Price Tercile
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Low Price | 952 | 2,269 | 0.3821 | 0.6945 | 0.1553 | 0.7612 | 0.8770 |
-| Mid Price | 1,213 | 2,265 | 0.3121 | 0.6939 | 0.1295 | 0.7878 | 0.8876 |
-| High Price | 963 | 2,267 | 0.3057 | 0.7714 | 0.1132 | 0.7864 | 0.8855 |
+| Low Price | 952 | 2,269 | 0.3821 | 0.6927 | 0.1554 | 0.7612 | 0.8770 |
+| Mid Price | 1,213 | 2,265 | 0.3121 | 0.6956 | 0.1295 | 0.7878 | 0.8876 |
+| High Price | 963 | 2,267 | 0.3057 | 0.7720 | 0.1131 | 0.7864 | 0.8855 |
 
 
 ---
@@ -99,16 +99,16 @@ Within-order choice probabilities $\hat{\pi}_{ij} = \frac{\hat{p}_{ij}}{\sum_k \
 
 | Mean Predicted Probability | Observed Fraction of Positives |
 | :--- | :--- |
-| 0.0582 | 0.0382 |
-| 0.0710 | 0.0735 |
-| 0.0762 | 0.0632 |
-| 0.1276 | 0.1235 |
-| 0.2032 | 0.1985 |
-| 0.2162 | 0.1882 |
-| 0.3812 | 0.3956 |
-| 0.7084 | 0.7338 |
-| 0.7203 | 0.7416 |
-| 0.7741 | 0.7776 |
+| 0.0583 | 0.0485 |
+| 0.0709 | 0.0544 |
+| 0.0759 | 0.0721 |
+| 0.1278 | 0.1279 |
+| 0.2032 | 0.1956 |
+| 0.2163 | 0.1868 |
+| 0.3814 | 0.3941 |
+| 0.7089 | 0.7397 |
+| 0.7206 | 0.7343 |
+| 0.7747 | 0.7807 |
 
 ---
 
@@ -118,16 +118,16 @@ Within-order choice probabilities $\hat{\pi}_{ij} = \frac{\hat{p}_{ij}}{\sum_k \
 
 | Rank | Feature | Mean Absolute SHAP Value |
 | :--- | :--- | :--- |
-| 1 | `is_earliest_slot_in_order` | 0.4088 |
-| 2 | `hour_vs_order_max_hour` | 0.2798 |
-| 3 | `is_latest_slot_in_order` | 0.2362 |
-| 4 | `price_vs_order_mean` | 0.0178 |
+| 1 | `is_earliest_slot_in_order` | 0.4093 |
+| 2 | `hour_vs_order_max_hour` | 0.2802 |
+| 3 | `is_latest_slot_in_order` | 0.2366 |
+| 4 | `price_vs_order_mean` | 0.0177 |
 | 5 | `lead_time_hours` | 0.0103 |
-| 6 | `slot_start_hour` | 0.0081 |
+| 6 | `slot_start_hour` | 0.0084 |
 | 7 | `slot_end_hour` | 0.0020 |
-| 8 | `weather_surcharge` | 0.0011 |
-| 9 | `customer_region_North` | 0.0011 |
-| 10 | `product_category_Fashion` | 0.0011 |
+| 8 | `customer_region_North` | 0.0011 |
+| 9 | `product_category_Fashion` | 0.0011 |
+| 10 | `is_weekend_slot` | 0.0010 |
 
 ---
 
