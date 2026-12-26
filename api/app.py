@@ -19,6 +19,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.schemas import (
+    ChoiceSetRequest,
+    ChoiceSetResponse,
     HealthResponse,
     ModelInfoResponse,
     PriceRecommendationRequest,
@@ -31,6 +33,7 @@ from ml.config import (
     MODEL_FEATURES,
     MODEL_METADATA_FILE,
     MODEL_PIPELINE_FILE,
+    REGION_MEDIANS_FILE,
     TEST_METRICS_FILE,
 )
 from ml.pricing.recommender import PricingPolicyConfig, SlotPriceRecommender
@@ -55,7 +58,11 @@ def ensure_artifacts_loaded():
     if ml_state["pipeline"] is None and MODEL_PIPELINE_FILE.exists():
         try:
             ml_state["pipeline"] = joblib.load(MODEL_PIPELINE_FILE)
-            ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"])
+            region_medians = None
+            if REGION_MEDIANS_FILE.exists():
+                with open(REGION_MEDIANS_FILE, "r", encoding="utf-8") as f:
+                    region_medians = json.load(f)
+            ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"], region_medians)
             logger.info("Successfully loaded trained pipeline via ensure_artifacts_loaded.")
         except Exception as e:
             logger.error(f"Error loading pipeline: {e}")
@@ -82,35 +89,9 @@ async def lifespan(app: FastAPI):
     """Load machine learning artifacts once at startup with explicit error capture."""
     logger.info("Initializing SlotWise ML inference service...")
     
-    try:
-        # 1. Debug prints to see exactly what Vercel sees at startup
-        logger.info(f"Current Working Directory: {Path.cwd()}")
-        logger.info(f"Pipeline Path Var: {MODEL_PIPELINE_FILE} (Exists: {MODEL_PIPELINE_FILE.exists()})")
-
-        # 2. Load Pipeline Safely
-        if MODEL_PIPELINE_FILE.exists():
-            ml_state["pipeline"] = joblib.load(MODEL_PIPELINE_FILE)
-            ml_state["recommender"] = SlotPriceRecommender(ml_state["pipeline"])
-            logger.info("Successfully loaded trained pipeline.")
-        else:
-            logger.warning(f"CRITICAL: Model pipeline not found at {MODEL_PIPELINE_FILE}")
-
-        # 3. Load Metadata Safely
-        if MODEL_METADATA_FILE.exists():
-            with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
-                ml_state["metadata"] = json.load(f)
-            logger.info("Loaded model metadata.")
-
-        # 4. Load Test Metrics Safely
-        if TEST_METRICS_FILE.exists():
-            with open(TEST_METRICS_FILE, "r", encoding="utf-8") as f:
-                ml_state["test_metrics"] = json.load(f)
-            logger.info("Loaded test evaluation metrics.")
-
-    except Exception as startup_error:
-        # This catches the fatal crash, logs the exact trace, and prevents the app from crashing out with code 1
-        logger.error("!!! FATAL STARTUP EXCEPTION CAUGHT !!!", exc_info=True)
-        logger.error(f"Error Details: {str(startup_error)}")
+    ensure_artifacts_loaded()
+    if ml_state["pipeline"] is None:
+        logger.warning(f"CRITICAL: Model pipeline not available at {MODEL_PIPELINE_FILE}")
 
     yield
     logger.info("Shutting down SlotWise ML inference service.")
@@ -278,6 +259,30 @@ async def predict_slot(request: SlotPredictionRequest):
         )
 
 
+@app.post("/v1/predict-choice", response_model=ChoiceSetResponse, tags=["Prediction"])
+async def predict_choice(request: ChoiceSetRequest):
+    """
+    Predict which of the three offered slots a customer will choose.
+    Probabilities add up to 1, because exactly one slot is chosen.
+    """
+    ensure_artifacts_loaded()
+    if ml_state["recommender"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model inference pipeline is not loaded.",
+        )
+
+    probabilities = ml_state["recommender"].predict_choice_set(
+        [slot.to_model_features() for slot in request.slots]
+    )
+    return ChoiceSetResponse(
+        probabilities=[round(p, 4) for p in probabilities],
+        most_likely_index=probabilities.index(max(probabilities)),
+        model_version=ml_state["metadata"].get("model_version", "xgb-v2.0.0"),
+        disclaimer="Estimated selection probabilities based on semi-synthetic choice model for decision support.",
+    )
+
+
 @app.post("/v1/recommend-price", response_model=PriceRecommendationResponse, tags=["Pricing"])
 async def recommend_price(request: PriceRecommendationRequest):
     """
@@ -299,7 +304,8 @@ async def recommend_price(request: PriceRecommendationRequest):
         )
 
         slot_data = request.slot.to_model_features()
-        res = ml_state["recommender"].recommend_price(slot_data, policy_config)
+        other_slots = [s.to_model_features() for s in request.other_slots or []]
+        res = ml_state["recommender"].recommend_price(slot_data, policy_config, other_slots)
         model_version = ml_state["metadata"].get("model_version", "xgb-v2.0.0")
 
         return PriceRecommendationResponse(
@@ -319,6 +325,7 @@ async def recommend_price(request: PriceRecommendationRequest):
             ],
             policy_explanation=res.policy_explanation,
             decision_support_disclaimer=res.decision_support_disclaimer,
+            used_full_choice_set=res.used_full_choice_set,
             model_version=model_version,
         )
     except ValueError as ve:

@@ -27,6 +27,7 @@ GENERATION_METADATA_FILE = DATA_PROCESSED / "generation_metadata.json"
 
 MODEL_PIPELINE_FILE = ARTIFACTS / "model_pipeline.joblib"
 MODEL_METADATA_FILE = ARTIFACTS / "model_metadata.json"
+REGION_MEDIANS_FILE = ARTIFACTS / "region_slot_medians.json"
 TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
 FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
 EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"

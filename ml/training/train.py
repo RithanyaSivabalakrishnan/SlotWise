@@ -42,8 +42,14 @@ from ml.config import (
     MODEL_PIPELINE_FILE,
     NUMERIC_FEATURES,
     RANDOM_SEED,
+    REGION_MEDIANS_FILE,
     TARGET,
     WITHIN_ORDER_FEATURES,
+)
+from ml.features.choice_set import (
+    apply_region_slot_medians,
+    engineer_within_order_features,
+    fit_region_slot_medians,
 )
 
 
@@ -55,23 +61,8 @@ def fit_transform_region_slot_median(
     and recompute price_vs_region_slot_median on train_df and any evaluation/test splits.
     Falls back to the global training median if a (region, hour) pair is unseen in train_df.
     """
-    train_medians = train_df.groupby(
-        ["customer_region", "slot_start_hour"]
-    )["slot_price"].median()
-    global_median = float(train_df["slot_price"].median())
-
-    transformed = []
-    for part in (train_df, *other_dfs):
-        out = part.copy()
-        idx = pd.MultiIndex.from_frame(out[["customer_region", "slot_start_hour"]])
-        mapped = train_medians.reindex(idx).to_numpy(dtype=float)
-        mapped = np.where(np.isnan(mapped), global_median, mapped)
-        out["price_vs_region_slot_median"] = np.round(
-            out["slot_price"].to_numpy(dtype=float) - mapped, 2
-        )
-        transformed.append(out)
-
-    return tuple(transformed)
+    medians = fit_region_slot_medians(train_df)
+    return tuple(apply_region_slot_medians(part, medians) for part in (train_df, *other_dfs))
 
 
 def build_lr_pipeline() -> Pipeline:
@@ -110,39 +101,6 @@ def build_xgb_pipeline(xgb_params: Dict[str, Any]) -> Pipeline:
             ("classifier", XGBClassifier(**xgb_params)),
         ]
     )
-
-
-def engineer_within_order_features(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute within-order contrast features for each candidate slot.
-    These features encode the *relative* attractiveness of a slot compared
-    to its siblings in the same choice set — essential for a discrete choice model.
-
-    IMPORTANT: Must be applied per-split independently to avoid cross-split leakage.
-    At inference time, all 3 candidate slots for an order must be passed together
-    to compute these group statistics.
-    """
-    df = df.copy()
-
-    grp_price = df.groupby("order_id")["slot_price"]
-    order_mean_price = grp_price.transform("mean")
-    order_min_price = grp_price.transform("min")
-    order_max_price = grp_price.transform("max")
-    price_range = (order_max_price - order_min_price).clip(lower=1e-6)
-
-    df["price_vs_order_mean"] = (df["slot_price"] - order_mean_price).round(4)
-    df["price_rank_in_order"] = grp_price.rank(ascending=True, method="first")
-    df["norm_price_in_order"] = ((df["slot_price"] - order_min_price) / price_range).round(4)
-
-    grp_hour = df.groupby("order_id")["slot_start_hour"]
-    order_max_hour = grp_hour.transform("max")
-    order_min_hour = grp_hour.transform("min")
-
-    df["hour_vs_order_max_hour"] = (df["slot_start_hour"] - order_max_hour).astype(float)
-    df["is_latest_slot_in_order"] = (df["slot_start_hour"] == order_max_hour).astype(float)
-    df["is_earliest_slot_in_order"] = (df["slot_start_hour"] == order_min_hour).astype(float)
-
-    return df
 
 
 def load_and_verify_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -648,6 +606,10 @@ def train_models() -> Dict[str, Any]:
     # Save inference artifact
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     joblib.dump(selected_pipeline, MODEL_PIPELINE_FILE)
+
+    # The API needs the same training medians to rebuild price_vs_region_slot_median.
+    with open(REGION_MEDIANS_FILE, "w", encoding="utf-8") as f:
+        json.dump(fit_region_slot_medians(train_df), f, indent=2)
     print(f"\nInference pipeline successfully saved to {MODEL_PIPELINE_FILE}")
 
     # Save model metadata

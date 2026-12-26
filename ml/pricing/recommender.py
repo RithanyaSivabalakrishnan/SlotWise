@@ -5,9 +5,9 @@ Evaluates candidate prices in a ±40% band around the current offered price
 (hard-bounded by config multipliers on base_cost as guardrails).
 
 Multi-factor scoring objective per candidate price p:
-  score(p) = (p × prob(p))              ← net expected revenue
+  score(p) = (p × prob(p))              ← expected revenue
              × (prob(p)/prob_anchor)^β  ← conversion-drop protection
-             × exp(-γ × (u-0.5) × Δp%) ← utilization alignment
+             × exp(+γ × (u-0.5) × Δp%) ← utilization alignment
              × (1 + 0.35 × context_reward(p)) ← peak/weather/lead-time/distance
 """
 
@@ -21,6 +21,7 @@ from ml.config import (
     BASE_PRICE_FLOOR_MULTIPLIER,
     MODEL_FEATURES,
 )
+from ml.features.choice_set import CONTRAST_DECIMALS, build_choice_set_features
 
 
 class PricingPolicyConfig(BaseModel):
@@ -68,6 +69,7 @@ class PriceRecommendationResult(BaseModel):
     candidate_curve: List[PriceCandidatePoint]
     policy_explanation: str
     decision_support_disclaimer: str
+    used_full_choice_set: bool = False
 
 
 class SlotPriceRecommender:
@@ -79,8 +81,8 @@ class SlotPriceRecommender:
     Each candidate is scored using:
       1. Net expected revenue: p × prob(p)
       2. Conversion-drop protection: (prob(p)/prob_anchor)^1.8
-      3. Utilization alignment: penalise price increases when near-capacity,
-         reward when slack
+      3. Utilization alignment: favour price increases when near-capacity,
+         favour discounts when slack
       4. Contextual target: Gaussian reward peaking at ctx_factor × current_price
          driven by peak, weather, lead-time, and distance signals
     """
@@ -89,8 +91,72 @@ class SlotPriceRecommender:
     _UTIL_GAMMA: float = 3.5       # utilization alignment strength
     _ANCHOR_BAND: float = 0.40     # ±40% from current price
 
-    def __init__(self, pipeline: Any):
+    def __init__(self, pipeline: Any, region_medians: Optional[Dict[str, Any]] = None):
         self.pipeline = pipeline
+        self.region_medians = region_medians
+
+    # ------------------------------------------------------------------
+    # Booking probabilities
+    # ------------------------------------------------------------------
+    def _predict_choice_sets(self, rows: pd.DataFrame) -> np.ndarray:
+        """
+        Predict for complete choice sets (rows sharing an order_id).
+        Exactly one slot per order is chosen, so probabilities are scaled to
+        add up to 1 within each order.
+        """
+        features = build_choice_set_features(rows, self.region_medians)
+        raw = pd.Series(
+            self.pipeline.predict_proba(features[MODEL_FEATURES])[:, 1], index=features.index
+        )
+        totals = raw.groupby(features["order_id"]).transform("sum")
+        return (raw / totals.clip(lower=1e-12)).to_numpy()
+
+    def predict_choice_set(self, slots: List[Dict[str, Any]]) -> List[float]:
+        """Return the probability of each slot being chosen, in the order given."""
+        rows = pd.DataFrame(slots)
+        rows["order_id"] = 0
+        return [float(p) for p in self._predict_choice_sets(rows)]
+
+    def _probabilities_at(
+        self,
+        slot_data: Dict[str, Any],
+        prices: List[float],
+        other_slots: Optional[List[Dict[str, Any]]],
+    ) -> np.ndarray:
+        """Booking probability of slot_data at each price."""
+        if other_slots:
+            # Each test price is its own small order: this slot plus its rivals.
+            rows = pd.DataFrame(
+                [
+                    {**slot, "order_id": i}
+                    for i, price in enumerate(prices)
+                    for slot in ({**slot_data, "slot_price": price}, *other_slots)
+                ]
+            )
+            return self._predict_choice_sets(rows)[:: 1 + len(other_slots)]
+
+        # Single slot: shift the supplied comparisons by the price change.
+        # Price rank and normalised price cannot be updated without the rivals.
+        current_price = float(slot_data["slot_price"])
+        distance_km = max(0.1, float(slot_data["distance_km"]))
+        median = current_price - float(slot_data.get("price_vs_region_slot_median", 0.0))
+        order_mean = current_price - float(slot_data.get("price_vs_order_mean", 0.0))
+        rows = pd.DataFrame(
+            [
+                {
+                    **slot_data,
+                    "slot_price": price,
+                    "price_per_km": round(price / distance_km, 3),
+                    "price_vs_region_slot_median": round(price - median, 2),
+                    "price_vs_order_mean": round(price - order_mean, CONTRAST_DECIMALS),
+                }
+                for price in prices
+            ]
+        )
+        for col in MODEL_FEATURES:
+            if col not in rows.columns:
+                raise ValueError(f"Missing required feature for model evaluation: '{col}'")
+        return self.pipeline.predict_proba(rows[MODEL_FEATURES])[:, 1]
 
     # ------------------------------------------------------------------
     # Context factor from operational signals
@@ -103,7 +169,7 @@ class SlotPriceRecommender:
         - Lead time < 12 h: +7%    (urgency surcharge)
         - Lead time > 60 h: -5%    (stimulate far-future bookings)
         - Distance > 30 km: +4%    (long-haul cost recovery)
-        - Utilization > 0.75: -8%  (near-capacity: shed demand)
+        - Utilization > 0.75: +8%  (near-capacity: scarcity premium)
         - Utilization < 0.25: -6%  (slack: stimulate at lower price)
         """
         factor = 1.0
@@ -138,10 +204,14 @@ class SlotPriceRecommender:
         self,
         slot_data: Dict[str, Any],
         config: Optional[PricingPolicyConfig] = None,
+        other_slots: Optional[List[Dict[str, Any]]] = None,
     ) -> PriceRecommendationResult:
         """
         Evaluate candidate prices and recommend the one with the highest
         multi-factor operational score.
+
+        Pass other_slots (the rival slots shown to the customer) for accurate
+        probabilities. Without them the result is an approximation.
         """
         if config is None:
             config = PricingPolicyConfig()
@@ -176,42 +246,21 @@ class SlotPriceRecommender:
             raise ValueError(f"Invalid price bounds: min {anchor_floor} >= max {anchor_ceiling}.")
 
         candidate_prices = np.linspace(anchor_floor, anchor_ceiling, config.n_steps).round(2).tolist()
-        if current_price not in candidate_prices:
+        # Only offer the current price as an option if it respects the limits.
+        price_within_limits = anchor_floor <= current_price <= anchor_ceiling
+        if price_within_limits:
             candidate_prices.append(current_price)
-            candidate_prices = sorted(list(set(candidate_prices)))
+        candidate_prices = sorted(set(candidate_prices))
 
-        # --- Build evaluation DataFrame -------------------------------------
-        region_median_offset = float(slot_data.get("price_vs_region_slot_median", 0.0))
-        implicit_median = current_price - region_median_offset
-
-        order_mean_offset = float(slot_data.get("price_vs_order_mean", 0.0))
-        implicit_order_mean = current_price - order_mean_offset
-
-        records = []
-        base_record = dict(slot_data)
-        for p in candidate_prices:
-            row = dict(base_record)
-            row["slot_price"] = p
-            row["price_per_km"] = round(p / distance_km, 3)
-            row["price_vs_region_slot_median"] = round(p - implicit_median, 2)
-            row["price_vs_order_mean"] = round(p - implicit_order_mean, 2)
-            records.append(row)
-
-        eval_df = pd.DataFrame(records)
-        for col in MODEL_FEATURES:
-            if col not in eval_df.columns:
-                raise ValueError(f"Missing required feature for model evaluation: '{col}'")
-
-        X_eval = eval_df[MODEL_FEATURES]
-        probabilities = self.pipeline.predict_proba(X_eval)[:, 1]
-
-        # --- Anchor probability at current_price ----------------------------
-        try:
-            anchor_idx = candidate_prices.index(current_price)
-            anchor_prob = float(probabilities[anchor_idx])
-        except ValueError:
-            anchor_prob = float(np.interp(current_price, candidate_prices, probabilities))
-        anchor_prob = max(anchor_prob, 1e-6)
+        # --- Predict probabilities ------------------------------------------
+        # The current price goes last: it is always scored for comparison, even
+        # when it is outside the limits and cannot be recommended.
+        slot_data = {**slot_data, "slot_price": current_price, "distance_km": distance_km}
+        all_probabilities = self._probabilities_at(
+            slot_data, [*candidate_prices, current_price], other_slots
+        )
+        probabilities = all_probabilities[:-1]
+        anchor_prob = max(float(all_probabilities[-1]), 1e-6)
 
         # --- Context factor -------------------------------------------------
         ctx_factor = self._context_factor(slot_data)
@@ -255,9 +304,6 @@ class SlotPriceRecommender:
                 operational_score=float(round(operational_score, 4)),
             )
             curve_points.append(point)
-
-            if abs(p - current_price) < 0.01:
-                current_prob = prob
 
             if operational_score > best_score:
                 best_score = operational_score
@@ -305,6 +351,12 @@ class SlotPriceRecommender:
             else f" Net context adjustment: {ctx_pct:+.1f}%."
         )
 
+        limits_note = (
+            ""
+            if price_within_limits
+            else f" The current price ${current_price:.2f} is outside the allowed limits."
+        )
+
         explanation = (
             f"Evaluated {len(candidate_prices)} candidate prices within dynamic range "
             f"[${anchor_floor:.2f}, ${anchor_ceiling:.2f}] anchored on current price ${current_price:.2f}. "
@@ -312,7 +364,7 @@ class SlotPriceRecommender:
             f"projecting an estimated selection probability of {best_prob_pct}% "
             f"(vs {curr_prob_pct}% currently). "
             f"Pre-booking utilization is {util_pct}%. The multi-factor score balances "
-            f"expected revenue, conversion retention, utilization alignment, and context rewards.{context_str}"
+            f"expected revenue, conversion retention, utilization alignment, and context rewards.{context_str}{limits_note}"
         )
 
         disclaimer = (
@@ -333,4 +385,5 @@ class SlotPriceRecommender:
             candidate_curve=curve_points,
             policy_explanation=explanation,
             decision_support_disclaimer=disclaimer,
+            used_full_choice_set=bool(other_slots),
         )
