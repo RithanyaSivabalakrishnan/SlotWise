@@ -1,92 +1,28 @@
 {
-  "method": "SHAP TreeExplainer (sample N=1,000)",
+  "method": "Linear SHAP: |coefficient x (value - average)|",
   "interpretation_disclaimer": "Feature importances represent model associations, not causal effects.",
   "top_features": [
     {
-      "feature": "is_earliest_slot_in_order",
-      "mean_absolute_shap": 0.4093
-    },
-    {
-      "feature": "hour_vs_order_max_hour",
-      "mean_absolute_shap": 0.2802
-    },
-    {
-      "feature": "is_latest_slot_in_order",
-      "mean_absolute_shap": 0.2366
-    },
-    {
       "feature": "price_vs_order_mean",
-      "mean_absolute_shap": 0.0177
+      "mean_absolute_shap": 0.2258
+    },
+    {
+      "feature": "is_peak_slot",
+      "mean_absolute_shap": 0.1941
     },
     {
       "feature": "lead_time_hours",
-      "mean_absolute_shap": 0.0103
+      "mean_absolute_shap": 0.0146
     },
     {
-      "feature": "slot_start_hour",
-      "mean_absolute_shap": 0.0084
-    },
-    {
-      "feature": "slot_end_hour",
-      "mean_absolute_shap": 0.002
-    },
-    {
-      "feature": "customer_region_North",
-      "mean_absolute_shap": 0.0011
-    },
-    {
-      "feature": "product_category_Fashion",
-      "mean_absolute_shap": 0.0011
-    },
-    {
-      "feature": "is_weekend_slot",
-      "mean_absolute_shap": 0.001
-    },
-    {
-      "feature": "weather_condition_Stormy",
-      "mean_absolute_shap": 0.001
-    },
-    {
-      "feature": "customer_region_Central",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "carrier_blue dart",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "vehicle_type_ev van",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "weather_surcharge",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "carrier_amazon logistics",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "customer_region_South",
-      "mean_absolute_shap": 0.0009
-    },
-    {
-      "feature": "product_category_Grocery",
-      "mean_absolute_shap": 0.0008
-    },
-    {
-      "feature": "customer_region_West",
-      "mean_absolute_shap": 0.0008
-    },
-    {
-      "feature": "regional_slot_demand_7d",
-      "mean_absolute_shap": 0.0008
+      "feature": "slot_utilization_before_booking",
+      "mean_absolute_shap": 0.0041
     }
   ],
   "lead_time_audit": {
     "is_future_leakage": false,
     "availability_at_checkout": "Available at checkout (order placement timestamp to slot start)",
     "relationship_with_slot_start_hour": "lead_time_hours == 24 + slot_start_hour (correlation = 1.000)",
-    "explanation": "Because simulated orders have order_date normalized to midnight and delivery_date as day+1, lead_time_hours is an exact linear translation of slot_start_hour. Its large SHAP value reflects its direct role in the linear utility generation function and its perfect collinearity with slot window timing. Feature ablation demonstrated that removing lead_time_hours causes zero drop in Top-1 choice accuracy (<0.001 delta) because slot_start_hour contains identical information."
+    "explanation": "Simulated orders are placed at midnight for next-day delivery, so lead time is just the start hour plus 24. It is known at checkout, so it is not leakage."
   }
 }

@@ -1,6 +1,6 @@
 # SlotWise Model Evaluation & Audit Report
 
-**Evaluation Timestamp (UTC):** 2026-11-30T14:19:21.288323+00:00  
+**Evaluation Timestamp (UTC):** 2026-12-26T18:25:39.280027+00:00  
 **Evaluated Split:** Held-out Test Set (`split == 'test'`)  
 **Split Time Period:** 2025-09-16 to 2025-12-31  
 **Sample Size:** 6,801 candidate slot offers (2,267 unique orders, 3 candidates per order)  
@@ -14,13 +14,13 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 
 | Metric Type | Metric | Test Model Value | Baseline Value | Interpretation |
 | :--- | :--- | :--- | :--- | :--- |
-| **Choice Ranking** | **Top-1 Choice Accuracy** | **0.7486** | 0.3333 (Random) | Best candidate chosen in **74.9%** of orders |
-| **Choice Ranking** | **Top-2 Choice Accuracy** | **0.9413** | 0.6667 (Random) | Actual chosen slot is in top-2 in **94.1%** of orders |
-| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.8645** | 0.6111 (Random) | High ranking efficiency across candidates |
-| **Choice Calibration** | **Choice-Set Log Loss** | **0.6988** | 1.0986 (Random) | Substantial reduction in normalized choice entropy |
-| **Row Classification** | **PR-AUC (Primary)** | **0.7218** | 0.3333 (Random) | Strong discriminative lift of +0.3885 over prior |
-| **Row Classification** | **ROC-AUC** | **0.8523** | 0.5000 (Random) | High global separability |
-| **Row Calibration** | **Brier Score** | **0.1327** | 0.2222 (Random) | Low mean squared error of predicted probabilities |
+| **Choice Ranking** | **Top-1 Choice Accuracy** | **0.4239** | 0.3333 (Random) | Best candidate chosen in **42.4%** of orders |
+| **Choice Ranking** | **Top-2 Choice Accuracy** | **0.7362** | 0.6667 (Random) | Actual chosen slot is in top-2 in **73.6%** of orders |
+| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **0.6680** | 0.6111 (Random) | Average of 1 / rank of the chosen slot |
+| **Choice Calibration** | **Choice-Set Log Loss** | **1.0727** | 1.0986 (Random) | Lower is better; the best possible is 1.0734 |
+| **Row Classification** | **PR-AUC (Primary)** | **0.4162** | 0.3333 (Random) | Lift of +0.0829 over prior |
+| **Row Classification** | **ROC-AUC** | **0.5935** | 0.5000 (Random) | Chance a chosen slot scores above an unchosen one |
+| **Row Calibration** | **Brier Score** | **0.2166** | 0.2222 (Random) | Lower is better |
 
 ---
 
@@ -29,20 +29,20 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | Approach / Policy | Top-1 Accuracy | Top-2 Accuracy | MRR | Choice Log Loss | Row PR-AUC | Row Brier |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | 0.3333 | 0.2222 |
-| **Always Lowest Price Rule** | 0.4296 | 0.8752 | 0.6940 | N/A | N/A | N/A |
-| **Always Highest Price Rule** | 0.1054 | 0.5880 | 0.4840 | N/A | N/A | N/A |
-| **Logistic Regression Baseline** | 0.7486 | 0.9413 | 0.8645 | 0.6961 | 0.7178 | 0.1322 |
-| **Tuned XGBoost v2 (Selected)** | **0.7486** | **0.9413** | **0.8645** | **0.6988** | **0.7218** | **0.1327** |
+| **Always Lowest Price Rule** | 0.3970 | 0.7195 | 0.6517 | N/A | N/A | N/A |
+| **Always Highest Price Rule** | 0.2805 | 0.6030 | 0.5741 | N/A | N/A | N/A |
+| **Conditional Logit (selected)** | 0.4239 | 0.7362 | 0.6680 | 1.0727 | 0.4162 | 0.2166 |
+| **Logistic Regression** | 0.4204 | 0.7358 | 0.6662 | 1.0725 | 0.4170 | 0.2165 |
+| **Tuned XGBoost** | 0.4120 | 0.7353 | 0.6619 | 1.0732 | 0.4161 | 0.2166 |
+| **Best possible on this data** | 0.4164 | 0.7353 | 0.6641 | 1.0734 | 0.4140 | 0.2167 |
+
+With 2,267 test orders, the 95% margin on Top-1 is about ±2.0 percentage points, so small gaps between models are not meaningful.
 
 ---
 
-## 3. Lead-Time Investigation & Leakage Audit
+## 3. Lead-Time Check
 
-A primary audit objective was investigating whether the prominent SHAP value for `lead_time_hours` reflected post-choice target leakage or artificial collinearity:
-
-1. **Availability at Decision Time:** At checkout, the customer sees the current order placement time and the slot window. The lead time (slot start minus order time) is known prior to slot selection, so it is **not post-choice future leakage**.
-2. **Deterministic Collinearity with Slot Start Hour:** In the synthetic dataset, all `order_date` values are normalized to midnight (00:00:00), and all proposed slots are for the next day ($day+1$). Consequently, $\text{lead\_time\_hours} = 24 + \text{slot\_start\_hour}$ identically across 100% of rows (correlation $r = 1.000$).
-3. **Feature Ablation Evidence (v1 model):** Removing `lead_time_hours` entirely during validation-set ablation yielded a Top-1 choice accuracy of 0.6538 (vs 0.6545) and PR-AUC of 0.5727 (vs 0.5728). In the v2 model, `slot_start_hour` and `is_latest_slot_in_order` together encode timing preference more directly, making `lead_time_hours` largely redundant.
+`lead_time_hours` equals 24 + `slot_start_hour` in every row, because simulated orders are placed at midnight for next-day delivery. It is known at checkout, so it is not leakage, but it adds nothing beyond the start hour.
 
 ---
 
@@ -54,41 +54,41 @@ To verify that model performance is consistent and does not decay over time or a
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Early Test (2025-09-16 to 2025-11-07) | 1,123 | 3,369 | 0.3333 | 0.7202 | 0.1353 | 0.7427 | 0.8605 |
-| Late Test (2025-11-07 to 2025-12-31) | 1,144 | 3,432 | 0.3333 | 0.7237 | 0.1300 | 0.7544 | 0.8684 |
+| Early Test (2025-09-16 to 2025-11-07) | 1,123 | 3,369 | 0.3333 | 0.4080 | 0.2174 | 0.4141 | 0.6613 |
+| Late Test (2025-11-07 to 2025-12-31) | 1,144 | 3,432 | 0.3333 | 0.4253 | 0.2157 | 0.4336 | 0.6745 |
 
 ### Customer Region
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Central | 482 | 1,446 | 0.3333 | 0.7136 | 0.1333 | 0.7448 | 0.8655 |
-| East | 447 | 1,341 | 0.3333 | 0.7117 | 0.1341 | 0.7472 | 0.8620 |
-| North | 458 | 1,374 | 0.3333 | 0.7402 | 0.1309 | 0.7511 | 0.8657 |
-| South | 435 | 1,305 | 0.3333 | 0.7026 | 0.1372 | 0.7356 | 0.8582 |
-| West | 445 | 1,335 | 0.3333 | 0.7484 | 0.1279 | 0.7640 | 0.8708 |
+| Central | 482 | 1,446 | 0.3333 | 0.4283 | 0.2153 | 0.4357 | 0.6774 |
+| East | 447 | 1,341 | 0.3333 | 0.4245 | 0.2160 | 0.4586 | 0.6861 |
+| North | 458 | 1,374 | 0.3333 | 0.3993 | 0.2187 | 0.3930 | 0.6488 |
+| South | 435 | 1,305 | 0.3333 | 0.4478 | 0.2128 | 0.4322 | 0.6785 |
+| West | 445 | 1,335 | 0.3333 | 0.3947 | 0.2199 | 0.4000 | 0.6491 |
 
 ### Shipping Mode
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Express | 669 | 2,007 | 0.3333 | 0.7613 | 0.1202 | 0.7818 | 0.8817 |
-| Same Day | 222 | 666 | 0.3333 | 0.7195 | 0.1358 | 0.7387 | 0.8596 |
-| Standard | 1,376 | 4,128 | 0.3333 | 0.7026 | 0.1382 | 0.7340 | 0.8570 |
+| Express | 669 | 2,007 | 0.3333 | 0.4074 | 0.2174 | 0.4081 | 0.6634 |
+| Same Day | 222 | 666 | 0.3333 | 0.5077 | 0.2012 | 0.5225 | 0.7320 |
+| Standard | 1,376 | 4,128 | 0.3333 | 0.4024 | 0.2186 | 0.4157 | 0.6599 |
 
 ### Peak vs Off-Peak
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 | 2,267 | 4,221 | 0.4428 | 0.6921 | 0.1743 | N/A | N/A |
-| 1 | 2,267 | 2,580 | 0.1543 | 0.6737 | 0.0646 | N/A | N/A |
+| 0 | 2,267 | 4,221 | 0.3395 | 0.4247 | 0.2184 | N/A | N/A |
+| 1 | 2,267 | 2,580 | 0.3233 | 0.4034 | 0.2135 | N/A | N/A |
 
 ### Slot Price Tercile
 
 | Subgroup | Orders | Offers | Positive Rate | PR-AUC | Brier Score | Top-1 Accuracy | MRR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Low Price | 952 | 2,269 | 0.3821 | 0.6927 | 0.1554 | 0.7612 | 0.8770 |
-| Mid Price | 1,213 | 2,265 | 0.3121 | 0.6956 | 0.1295 | 0.7878 | 0.8876 |
-| High Price | 963 | 2,267 | 0.3057 | 0.7720 | 0.1131 | 0.7864 | 0.8855 |
+| Low Price | 1,090 | 2,267 | 0.3529 | 0.4197 | 0.2258 | 0.5350 | 0.7423 |
+| Mid Price | 1,296 | 2,267 | 0.3286 | 0.3824 | 0.2178 | 0.6134 | 0.7931 |
+| High Price | 1,017 | 2,267 | 0.3185 | 0.4436 | 0.2061 | 0.5388 | 0.7417 |
 
 
 ---
@@ -99,41 +99,35 @@ Within-order choice probabilities $\hat{\pi}_{ij} = \frac{\hat{p}_{ij}}{\sum_k \
 
 | Mean Predicted Probability | Observed Fraction of Positives |
 | :--- | :--- |
-| 0.0583 | 0.0485 |
-| 0.0709 | 0.0544 |
-| 0.0759 | 0.0721 |
-| 0.1278 | 0.1279 |
-| 0.2032 | 0.1956 |
-| 0.2163 | 0.1868 |
-| 0.3814 | 0.3941 |
-| 0.7089 | 0.7397 |
-| 0.7206 | 0.7343 |
-| 0.7747 | 0.7807 |
+| 0.2149 | 0.1938 |
+| 0.2660 | 0.2809 |
+| 0.2901 | 0.3029 |
+| 0.3084 | 0.2868 |
+| 0.3240 | 0.3235 |
+| 0.3393 | 0.3176 |
+| 0.3553 | 0.3765 |
+| 0.3735 | 0.3588 |
+| 0.3983 | 0.4088 |
+| 0.4639 | 0.4838 |
 
 ---
 
-## 6. Top Feature Importances (SHAP TreeExplainer)
+## 6. Top Feature Importances (Linear SHAP: |coefficient x (value - average)|)
 
 > *Disclaimer: Feature importances reflect statistical associations within the semi-synthetic dataset, not causal treatment effects.*
 
 | Rank | Feature | Mean Absolute SHAP Value |
 | :--- | :--- | :--- |
-| 1 | `is_earliest_slot_in_order` | 0.4093 |
-| 2 | `hour_vs_order_max_hour` | 0.2802 |
-| 3 | `is_latest_slot_in_order` | 0.2366 |
-| 4 | `price_vs_order_mean` | 0.0177 |
-| 5 | `lead_time_hours` | 0.0103 |
-| 6 | `slot_start_hour` | 0.0084 |
-| 7 | `slot_end_hour` | 0.0020 |
-| 8 | `customer_region_North` | 0.0011 |
-| 9 | `product_category_Fashion` | 0.0011 |
-| 10 | `is_weekend_slot` | 0.0010 |
+| 1 | `price_vs_order_mean` | 0.2258 |
+| 2 | `is_peak_slot` | 0.1941 |
+| 3 | `lead_time_hours` | 0.0146 |
+| 4 | `slot_utilization_before_booking` | 0.0041 |
 
 ---
 
-## 7. Understanding Benchmark Metrics & Statistical Ceilings
+## 7. How to Read These Results
 
-1. **Three-Candidate Choice Set Baseline:** Unlike standard binary classification with a 50% coin-flip prior, each order here presents 3 mutually exclusive candidate delivery slots. The uniform random baseline is **33.33% Top-1 accuracy** and **0.3333 PR-AUC**. The model's Top-1 accuracy of **74.9% is a 2.2× lift (a +124.6% relative improvement)** over random choice, and Top-2 accuracy reaches **94.1%** (the chosen slot is in the model's top 2 in over 9 out of 10 checkouts).
-2. **Irreducible Stochastic Noise (Bayes Error Bound):** In the data generation process, choices are sampled with Gumbel utility shocks (scale = 0.35). Because choice behavior is inherently probabilistic, no model can achieve 100% deterministic accuracy on this dataset without severely overfitting random noise. The tuned XGBoost v2 model with within-order contrast features captures virtually 100% of the explainable structural preference signal.
-3. **Within-Order Contrast Features (v2):** The v2 model introduces 6 within-order contrast features (price_vs_order_mean, price_rank_in_order, norm_price_in_order, hour_vs_order_max_hour, is_latest_slot_in_order, is_earliest_slot_in_order) that encode each slot's *relative* attractiveness compared to its 2 sibling candidates. This discrete choice framing is the key driver of the significant metric improvements over v1.
-4. **Operational Scope:** Dynamic price recommendations balance expected revenue with slot capacity utilization under simulated elasticity for operational decision support.
+1. **Guessing scores 33.3%.** Each order has three slots and exactly one is chosen.
+2. **The best possible score is known.** The simulator adds random taste to every choice, so even its own formula reaches only 41.6% Top-1 on these orders. A model can land slightly above or below that by luck.
+3. **The simulator is a logit model.** That favours the conditional logit. On real customer data the ranking of models could differ.
+4. **These are simulated choices.** They say nothing about real customers or revenue.

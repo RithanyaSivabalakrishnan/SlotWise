@@ -24,6 +24,30 @@ from ml.config import (
 )
 
 
+def observable_utility(df: pd.DataFrame) -> pd.Series:
+    """
+    The simulated customer's appeal score for each slot, before random taste.
+    Pass the full dataset: price and lead time are standardised over all rows.
+    Evaluation also uses this to work out the best score any model could reach.
+    """
+    normalized_price = (
+        (df["slot_price"] - df["slot_price"].mean())
+        / (df["slot_price"].std() + 1e-9)
+    )
+
+    normalized_lead_time = (
+        (df["lead_time_hours"] - df["lead_time_hours"].mean())
+        / (df["lead_time_hours"].std() + 1e-9)
+    )
+
+    return (
+        -PRICE_SENSITIVITY * normalized_price
+        - LEAD_TIME_SENSITIVITY * normalized_lead_time
+        + PEAK_PREFERENCE * df["is_peak_slot"]
+        - FAILURE_RISK_SENSITIVITY * df["estimated_failure_risk"]
+    )
+
+
 def generate_prices_and_labels() -> pd.DataFrame:
     rng = np.random.default_rng(RANDOM_SEED)
 
@@ -110,22 +134,7 @@ def generate_prices_and_labels() -> pd.DataFrame:
     ).clip(0.005, 0.25).round(4)
 
     # 4. Choice utility and softmax probability.
-    normalized_price = (
-        (df["slot_price"] - df["slot_price"].mean())
-        / (df["slot_price"].std() + 1e-9)
-    )
-
-    normalized_lead_time = (
-        (df["lead_time_hours"] - df["lead_time_hours"].mean())
-        / (df["lead_time_hours"].std() + 1e-9)
-    )
-
-    df["utility"] = (
-        -PRICE_SENSITIVITY * normalized_price
-        - LEAD_TIME_SENSITIVITY * normalized_lead_time
-        + PEAK_PREFERENCE * df["is_peak_slot"]
-        - FAILURE_RISK_SENSITIVITY * df["estimated_failure_risk"]
-    )
+    df["utility"] = observable_utility(df)
 
     df["utility_noise"] = rng.gumbel(
         loc=0,

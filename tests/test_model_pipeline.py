@@ -65,8 +65,9 @@ def test_model_metadata_exists():
     assert "validation_comparison" in meta
     assert "cross_validation" in meta
     assert meta["cross_validation"]["n_splits"] == 5
-    assert "xgboost_tuned" in meta["cross_validation"]["aggregate_metrics"]
-    assert "logistic_regression" in meta["cross_validation"]["aggregate_metrics"]
+    models = {"conditional_logit", "logistic_regression", "xgboost_tuned"}
+    assert set(meta["cross_validation"]["aggregate_metrics"]) == models
+    assert meta["selected_model"] == meta["model_selection"]["selected_model"]
 
 
 def test_choice_set_probability_normalization(pipeline):

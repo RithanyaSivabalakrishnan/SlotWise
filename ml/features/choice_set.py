@@ -5,7 +5,7 @@ Training and the API both call these functions. Keeping a single copy means the
 model always sees features calculated, and rounded, in exactly the same way.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -82,3 +82,18 @@ def build_choice_set_features(
     if medians:
         df = apply_region_slot_medians(df, medians)
     return engineer_within_order_features(df)
+
+
+def choice_probabilities(pipeline: Any, df: pd.DataFrame, features: List[str]) -> np.ndarray:
+    """
+    Probability of each slot being chosen, adding up to 1 within each order_id.
+    Used by training, evaluation and the API, so all three report the same thing.
+    """
+    classifier = pipeline[-1] if hasattr(pipeline, "named_steps") else pipeline
+    if hasattr(classifier, "choice_weights"):
+        score = classifier.choice_weights(pipeline[:-1].transform(df[features]))
+    else:
+        score = pipeline.predict_proba(df[features])[:, 1]
+    score = pd.Series(np.asarray(score, dtype=float), index=df.index)
+    totals = score.groupby(df["order_id"]).transform("sum")
+    return (score / totals.clip(lower=1e-12)).to_numpy()

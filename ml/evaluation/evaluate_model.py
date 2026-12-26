@@ -1,21 +1,18 @@
 """
-Comprehensive evaluation of the frozen delivery-slot choice model on the held-out test split.
-Computes row-level metrics, choice-set metrics, baseline comparisons, calibration analysis,
-subgroup stability audits, and SHAP explainability.
+Evaluate the saved delivery-slot choice model once on the held-out test split.
 
-v2.0: Applies within-order contrast feature engineering before evaluation to match the
-      feature set used by the v2 training pipeline.
+Reports ranking and probability metrics, compares every candidate model with the best
+score any model could reach on this simulated data, and audits stability and calibration.
 """
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import joblib
 import numpy as np
 import pandas as pd
-import shap
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import (
     average_precision_score,
@@ -35,15 +32,59 @@ from ml.config import (
     MODEL_FEATURES,
     MODEL_METADATA_FILE,
     MODEL_PIPELINE_FILE,
+    RANDOM_SEED,
     TARGET,
     TEST_METRICS_FILE,
-    WITHIN_ORDER_FEATURES,
+    UTILITY_NOISE_SCALE,
 )
+from ml.features.choice_set import choice_probabilities, engineer_within_order_features
+from ml.features.generate_prices_and_labels import observable_utility
 from ml.training.train import (
-    build_lr_pipeline,
-    engineer_within_order_features,
+    MODEL_LABELS,
+    MODELS_BY_SIMPLICITY,
+    fit_model,
     fit_transform_region_slot_median,
+    load_xgb_params,
+    order_log_losses,
+    paired_bootstrap_interval,
+    score_model,
 )
+
+
+def best_possible_probabilities(full_df: pd.DataFrame, test_df: pd.DataFrame) -> np.ndarray:
+    """
+    Choice probabilities from someone who knows the simulator's true formula but not
+    each customer's random taste. No model can reliably beat this on simulated data.
+    """
+    utility = observable_utility(full_df).loc[test_df.index].to_numpy()
+    codes = pd.factorize(test_df["order_id"])[0]
+    rng = np.random.default_rng(RANDOM_SEED)
+    total, n_draws = np.zeros(len(test_df)), 500
+    for _ in range(n_draws):
+        weight = np.exp(utility + rng.gumbel(0, UTILITY_NOISE_SCALE, len(utility)))
+        total += weight / np.bincount(codes, weights=weight)[codes]
+    return total / n_draws
+
+
+def feature_importance(pipeline: Any, sample_df: pd.DataFrame) -> Tuple[str, List[Dict[str, Any]]]:
+    """Mean absolute SHAP value per feature. Exact and simple for linear models."""
+    preprocessor = pipeline.named_steps["preprocessor"]
+    classifier = pipeline.named_steps["classifier"]
+    transformed = np.asarray(preprocessor.transform(sample_df), dtype=float)
+    if hasattr(classifier, "coef_"):
+        method = "Linear SHAP: |coefficient x (value - average)|"
+        values = (transformed - transformed.mean(axis=0)) * np.ravel(classifier.coef_)
+    else:
+        import shap
+
+        method = "SHAP TreeExplainer"
+        values = shap.TreeExplainer(classifier)(transformed).values
+    mean_abs = np.abs(values).mean(axis=0)
+    names = [n.split("__", 1)[-1] for n in preprocessor.get_feature_names_out()]
+    return method, [
+        {"feature": names[i], "mean_absolute_shap": round(float(mean_abs[i]), 4)}
+        for i in np.argsort(mean_abs)[::-1][:20]
+    ]
 
 
 def evaluate_choice_sets(df: pd.DataFrame, scores: np.ndarray) -> Dict[str, float]:
@@ -117,7 +158,6 @@ def evaluate_test_set() -> Dict[str, Any]:
     if len(test_df) == 0:
         raise ValueError("No test data found in final dataset!")
 
-    X_test = test_df[MODEL_FEATURES]
     y_test = test_df[TARGET].values
 
     test_rows = len(test_df)
@@ -129,7 +169,7 @@ def evaluate_test_set() -> Dict[str, Any]:
     print(f"Observed positive rate (random baseline PR-AUC): {baseline_pr_auc:.4f}")
 
     # Generate probabilities on test set
-    y_test_proba = pipeline.predict_proba(X_test)[:, 1]
+    y_test_proba = choice_probabilities(pipeline, test_df, MODEL_FEATURES)
     clipped_proba = np.clip(y_test_proba, 1e-15, 1.0 - 1e-15)
 
     # 1. Row-level metrics
@@ -173,25 +213,35 @@ def evaluate_test_set() -> Dict[str, Any]:
     lowest_price_baseline = evaluate_rule_policy(test_df, "slot_price", ascending=True)
     highest_price_baseline = evaluate_rule_policy(test_df, "slot_price", ascending=False)
 
-    # Fit reproducible Logistic Regression baseline on train_df (zero test tuning)
-    lr_pipeline = build_lr_pipeline()
-    lr_pipeline.fit(train_df[MODEL_FEATURES], train_df[TARGET].values)
-    lr_test_proba = lr_pipeline.predict_proba(X_test)[:, 1]
-    lr_test_choice = evaluate_choice_sets(test_df, lr_test_proba)
-    lr_test_baseline = {
-        **lr_test_choice,
-        "pr_auc": float(round(average_precision_score(y_test, lr_test_proba), 4)),
-        "roc_auc": float(round(roc_auc_score(y_test, lr_test_proba), 4)),
-        "brier_score": float(round(brier_score_loss(y_test, lr_test_proba), 4)),
-        "log_loss": float(round(log_loss(y_test, np.clip(lr_test_proba, 1e-15, 1.0 - 1e-15)), 4)),
+    # Every candidate model, refitted on train only, plus the best possible score.
+    with open(MODEL_METADATA_FILE, "r", encoding="utf-8") as f:
+        selected_name = json.load(f)["selected_model"]
+    xgb_params = load_xgb_params()
+    model_scores, order_losses = {}, {}
+    for name in MODELS_BY_SIMPLICITY:
+        fitted = pipeline if name == selected_name else fit_model(name, train_df, xgb_params)
+        probabilities = choice_probabilities(fitted, test_df, MODEL_FEATURES)
+        model_scores[name] = score_model(test_df, probabilities)
+        order_losses[name] = order_log_losses(test_df, probabilities).to_numpy()
+    ceiling = score_model(test_df, best_possible_probabilities(df, test_df))
+
+    top1 = choice_metrics["top1_accuracy"]
+    top1_margin = round(1.96 * float(np.sqrt(top1 * (1 - top1) / test_orders)), 4)
+    loss_low, loss_high = paired_bootstrap_interval(order_losses[selected_name] - np.log(3))
+    uncertainty = {
+        "top1_95_margin": top1_margin,
+        "log_loss_vs_random_95_interval": [round(loss_low, 4), round(loss_high, 4)],
     }
 
-    print("\n3. Baseline Comparison on Test Set:")
-    print(f"   Uniform Random:   Top-1={random_baseline['top1_accuracy']:.4f} | MRR={random_baseline['mean_reciprocal_rank']:.4f} | ChoiceLoss={random_baseline['choice_set_log_loss']:.4f}")
-    print(f"   Lowest Price:     Top-1={lowest_price_baseline['top1_accuracy']:.4f} | MRR={lowest_price_baseline['mean_reciprocal_rank']:.4f}")
-    print(f"   Highest Price:    Top-1={highest_price_baseline['top1_accuracy']:.4f} | MRR={highest_price_baseline['mean_reciprocal_rank']:.4f}")
-    print(f"   Logistic Reg:     Top-1={lr_test_baseline['top1_accuracy']:.4f} | MRR={lr_test_baseline['mean_reciprocal_rank']:.4f} | ChoiceLoss={lr_test_baseline['choice_set_log_loss']:.4f}")
-    print(f"   Tuned Model:      Top-1={choice_metrics['top1_accuracy']:.4f} | MRR={choice_metrics['mean_reciprocal_rank']:.4f} | ChoiceLoss={choice_metrics['choice_set_log_loss']:.4f}")
+    print("\n3. Comparison on Test Set (Top-1 | choice-set log loss):")
+    print(f"   Uniform random:       {random_baseline['top1_accuracy']:.4f} | {random_baseline['choice_set_log_loss']:.4f}")
+    print(f"   Lowest price rule:    {lowest_price_baseline['top1_accuracy']:.4f} |")
+    print(f"   Highest price rule:   {highest_price_baseline['top1_accuracy']:.4f} |")
+    for name in MODELS_BY_SIMPLICITY:
+        mark = " <- selected" if name == selected_name else ""
+        print(f"   {MODEL_LABELS[name]:<21} {model_scores[name]['top1_accuracy']:.4f} | {model_scores[name]['choice_set_log_loss']:.4f}{mark}")
+    print(f"   Best possible:        {ceiling['top1_accuracy']:.4f} | {ceiling['choice_set_log_loss']:.4f}")
+    print(f"   Top-1 95% margin: +/-{top1_margin:.4f}; log loss vs random: {uncertainty['log_loss_vs_random_95_interval']}")
 
     # 4. Threshold-dependent metrics
     def compute_threshold_metrics(threshold: float) -> Dict[str, Any]:
@@ -267,57 +317,10 @@ def evaluate_test_set() -> Dict[str, Any]:
             })
         subgroup_reports[dim_name] = dim_results
 
-    # 7. SHAP Analysis & Lead-Time Collinearity Audit
-    print("\n5. Computing SHAP feature importance...")
-
-    # Handle both calibrated and uncalibrated pipelines
-    base_pipeline = pipeline
-    if hasattr(pipeline, "calibrated_classifiers_"):
-        # CalibratedClassifierCV wraps the base estimator
-        base_pipeline = pipeline.calibrated_classifiers_[0].estimator
-    elif hasattr(pipeline, "estimator") and hasattr(pipeline.estimator, "named_steps"):
-        base_pipeline = pipeline.estimator
-
-    preprocessor = base_pipeline.named_steps["preprocessor"]
-    xgb_model = base_pipeline.named_steps["classifier"]
-
-    sample_size = min(1000, len(test_df))
-    sample_df = test_df[MODEL_FEATURES].iloc[:sample_size]
-    X_sample_trans = preprocessor.transform(sample_df)
-    feature_names = [
-        f.replace("num__", "").replace("cat__", "")
-        for f in preprocessor.get_feature_names_out()
-    ]
-
-    try:
-        # Try TreeExplainer first (fastest, but may fail on some XGBoost/SHAP versions)
-        explainer = shap.TreeExplainer(xgb_model)
-        shap_values = explainer(X_sample_trans)
-        mean_abs_shap = np.mean(np.abs(shap_values.values), axis=0)
-    except (ValueError, Exception) as e:
-        print(f"   TreeExplainer failed ({e}), falling back to generic Explainer...")
-        try:
-            explainer = shap.Explainer(xgb_model, X_sample_trans)
-            shap_values = explainer(X_sample_trans)
-            mean_abs_shap = np.mean(np.abs(shap_values.values), axis=0)
-        except Exception as e2:
-            print(f"   SHAP Explainer also failed ({e2}). Using XGBoost native feature importance as fallback.")
-            # Fallback to XGBoost's built-in feature importance
-            booster = xgb_model.get_booster()
-            fi = booster.get_score(importance_type="gain")
-            # Align with feature_names
-            mean_abs_shap = np.array([fi.get(f"f{i}", 0.0) for i in range(len(feature_names))])
-            # Normalize so values are comparable
-            total = mean_abs_shap.sum() + 1e-12
-            mean_abs_shap = mean_abs_shap / total
-
-    shap_summary = []
-    sorted_indices = np.argsort(mean_abs_shap)[::-1]
-    for idx in sorted_indices[:20]:
-        shap_summary.append({
-            "feature": feature_names[idx],
-            "mean_absolute_shap": round(float(mean_abs_shap[idx]), 4),
-        })
+    # 7. Feature importance
+    importance_method, shap_summary = feature_importance(
+        pipeline, test_df[MODEL_FEATURES].iloc[:1000]
+    )
 
     # Lead-time collinearity investigation findings
     lead_time_audit = {
@@ -325,11 +328,8 @@ def evaluate_test_set() -> Dict[str, Any]:
         "availability_at_checkout": "Available at checkout (order placement timestamp to slot start)",
         "relationship_with_slot_start_hour": "lead_time_hours == 24 + slot_start_hour (correlation = 1.000)",
         "explanation": (
-            "Because simulated orders have order_date normalized to midnight and delivery_date as day+1, "
-            "lead_time_hours is an exact linear translation of slot_start_hour. Its large SHAP value "
-            "reflects its direct role in the linear utility generation function and its perfect collinearity "
-            "with slot window timing. Feature ablation demonstrated that removing lead_time_hours causes "
-            "zero drop in Top-1 choice accuracy (<0.001 delta) because slot_start_hour contains identical information."
+            "Simulated orders are placed at midnight for next-day delivery, so lead time is just the "
+            "start hour plus 24. It is known at checkout, so it is not leakage."
         ),
     }
 
@@ -361,9 +361,12 @@ def evaluate_test_set() -> Dict[str, Any]:
             "uniform_random": random_baseline,
             "always_lowest_price": lowest_price_baseline,
             "always_highest_price": highest_price_baseline,
-            "logistic_regression": lr_test_baseline,
+            **model_scores,
+            "best_possible": ceiling,
             "model_performance": {**choice_metrics, "pr_auc": pr_auc, "roc_auc": roc_auc, "brier_score": brier_score},
         },
+        "selected_model": selected_name,
+        "uncertainty": uncertainty,
         "threshold_metrics": {
             "threshold_0_50": threshold_050,
             "threshold_prior_0_333": threshold_prior,
@@ -385,7 +388,7 @@ def evaluate_test_set() -> Dict[str, Any]:
 
     # Save SHAP feature importance JSON
     feature_importance_payload = {
-        "method": "SHAP TreeExplainer (sample N=1,000)",
+        "method": importance_method,
         "interpretation_disclaimer": "Feature importances represent model associations, not causal effects.",
         "top_features": shap_summary,
         "lead_time_audit": lead_time_audit,
@@ -393,6 +396,16 @@ def evaluate_test_set() -> Dict[str, Any]:
     with open(FEATURE_IMPORTANCE_FILE, "w", encoding="utf-8") as f:
         json.dump(feature_importance_payload, f, indent=2)
     print(f"Feature importance saved to {FEATURE_IMPORTANCE_FILE}")
+
+    model_rows = "\n".join(
+        f"| **{MODEL_LABELS[name]}{' (selected)' if name == selected_name else ''}** | "
+        + " | ".join(
+            f"{model_scores[name][m]:.4f}"
+            for m in ("top1_accuracy", "top2_accuracy", "mean_reciprocal_rank", "choice_set_log_loss", "pr_auc", "brier_score")
+        )
+        + " |"
+        for name in MODELS_BY_SIMPLICITY
+    )
 
     # Generate comprehensive Markdown Evaluation Report
     report_md = f"""# SlotWise Model Evaluation & Audit Report
@@ -413,11 +426,11 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | :--- | :--- | :--- | :--- | :--- |
 | **Choice Ranking** | **Top-1 Choice Accuracy** | **{choice_metrics['top1_accuracy']:.4f}** | 0.3333 (Random) | Best candidate chosen in **{choice_metrics['top1_accuracy']*100:.1f}%** of orders |
 | **Choice Ranking** | **Top-2 Choice Accuracy** | **{choice_metrics['top2_accuracy']:.4f}** | 0.6667 (Random) | Actual chosen slot is in top-2 in **{choice_metrics['top2_accuracy']*100:.1f}%** of orders |
-| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **{choice_metrics['mean_reciprocal_rank']:.4f}** | 0.6111 (Random) | High ranking efficiency across candidates |
-| **Choice Calibration** | **Choice-Set Log Loss** | **{choice_metrics['choice_set_log_loss']:.4f}** | 1.0986 (Random) | Substantial reduction in normalized choice entropy |
-| **Row Classification** | **PR-AUC (Primary)** | **{pr_auc:.4f}** | {baseline_pr_auc:.4f} (Random) | Strong discriminative lift of +{pr_auc - baseline_pr_auc:.4f} over prior |
-| **Row Classification** | **ROC-AUC** | **{roc_auc:.4f}** | 0.5000 (Random) | High global separability |
-| **Row Calibration** | **Brier Score** | **{brier_score:.4f}** | 0.2222 (Random) | Low mean squared error of predicted probabilities |
+| **Choice Ranking** | **Mean Reciprocal Rank (MRR)** | **{choice_metrics['mean_reciprocal_rank']:.4f}** | 0.6111 (Random) | Average of 1 / rank of the chosen slot |
+| **Choice Calibration** | **Choice-Set Log Loss** | **{choice_metrics['choice_set_log_loss']:.4f}** | 1.0986 (Random) | Lower is better; the best possible is {ceiling['choice_set_log_loss']:.4f} |
+| **Row Classification** | **PR-AUC (Primary)** | **{pr_auc:.4f}** | {baseline_pr_auc:.4f} (Random) | Lift of +{pr_auc - baseline_pr_auc:.4f} over prior |
+| **Row Classification** | **ROC-AUC** | **{roc_auc:.4f}** | 0.5000 (Random) | Chance a chosen slot scores above an unchosen one |
+| **Row Calibration** | **Brier Score** | **{brier_score:.4f}** | 0.2222 (Random) | Lower is better |
 
 ---
 
@@ -428,18 +441,16 @@ Because each order presents 3 mutually exclusive delivery slots and exactly one 
 | **Uniform Random Choice** | 0.3333 | 0.6667 | 0.6111 | 1.0986 | {baseline_pr_auc:.4f} | 0.2222 |
 | **Always Lowest Price Rule** | {lowest_price_baseline['top1_accuracy']:.4f} | {lowest_price_baseline['top2_accuracy']:.4f} | {lowest_price_baseline['mean_reciprocal_rank']:.4f} | N/A | N/A | N/A |
 | **Always Highest Price Rule** | {highest_price_baseline['top1_accuracy']:.4f} | {highest_price_baseline['top2_accuracy']:.4f} | {highest_price_baseline['mean_reciprocal_rank']:.4f} | N/A | N/A | N/A |
-| **Logistic Regression Baseline** | {lr_test_baseline['top1_accuracy']:.4f} | {lr_test_baseline['top2_accuracy']:.4f} | {lr_test_baseline['mean_reciprocal_rank']:.4f} | {lr_test_baseline['choice_set_log_loss']:.4f} | {lr_test_baseline['pr_auc']:.4f} | {lr_test_baseline['brier_score']:.4f} |
-| **Tuned XGBoost v2 (Selected)** | **{choice_metrics['top1_accuracy']:.4f}** | **{choice_metrics['top2_accuracy']:.4f}** | **{choice_metrics['mean_reciprocal_rank']:.4f}** | **{choice_metrics['choice_set_log_loss']:.4f}** | **{pr_auc:.4f}** | **{brier_score:.4f}** |
+{model_rows}
+| **Best possible on this data** | {ceiling['top1_accuracy']:.4f} | {ceiling['top2_accuracy']:.4f} | {ceiling['mean_reciprocal_rank']:.4f} | {ceiling['choice_set_log_loss']:.4f} | {ceiling['pr_auc']:.4f} | {ceiling['brier_score']:.4f} |
+
+With {test_orders:,} test orders, the 95% margin on Top-1 is about ±{top1_margin*100:.1f} percentage points, so small gaps between models are not meaningful.
 
 ---
 
-## 3. Lead-Time Investigation & Leakage Audit
+## 3. Lead-Time Check
 
-A primary audit objective was investigating whether the prominent SHAP value for `lead_time_hours` reflected post-choice target leakage or artificial collinearity:
-
-1. **Availability at Decision Time:** At checkout, the customer sees the current order placement time and the slot window. The lead time (slot start minus order time) is known prior to slot selection, so it is **not post-choice future leakage**.
-2. **Deterministic Collinearity with Slot Start Hour:** In the synthetic dataset, all `order_date` values are normalized to midnight (00:00:00), and all proposed slots are for the next day ($day+1$). Consequently, $\\text{{lead\\_time\\_hours}} = 24 + \\text{{slot\\_start\\_hour}}$ identically across 100% of rows (correlation $r = 1.000$).
-3. **Feature Ablation Evidence (v1 model):** Removing `lead_time_hours` entirely during validation-set ablation yielded a Top-1 choice accuracy of 0.6538 (vs 0.6545) and PR-AUC of 0.5727 (vs 0.5728). In the v2 model, `slot_start_hour` and `is_latest_slot_in_order` together encode timing preference more directly, making `lead_time_hours` largely redundant.
+`lead_time_hours` equals 24 + `slot_start_hour` in every row, because simulated orders are placed at midnight for next-day delivery. It is known at checkout, so it is not leakage, but it adds nothing beyond the start hour.
 
 ---
 
@@ -475,7 +486,7 @@ Within-order choice probabilities $\\hat{{\\pi}}_{{ij}} = \\frac{{\\hat{{p}}_{{i
     report_md += f"""
 ---
 
-## 6. Top Feature Importances (SHAP TreeExplainer)
+## 6. Top Feature Importances ({importance_method})
 
 > *Disclaimer: Feature importances reflect statistical associations within the semi-synthetic dataset, not causal treatment effects.*
 
@@ -488,12 +499,12 @@ Within-order choice probabilities $\\hat{{\\pi}}_{{ij}} = \\frac{{\\hat{{p}}_{{i
     report_md += f"""
 ---
 
-## 7. Understanding Benchmark Metrics & Statistical Ceilings
+## 7. How to Read These Results
 
-1. **Three-Candidate Choice Set Baseline:** Unlike standard binary classification with a 50% coin-flip prior, each order here presents 3 mutually exclusive candidate delivery slots. The uniform random baseline is **33.33% Top-1 accuracy** and **0.3333 PR-AUC**. The model's Top-1 accuracy of **{choice_metrics['top1_accuracy']*100:.1f}% is a {choice_metrics['top1_accuracy']/0.3333:.1f}× lift (a +{(choice_metrics['top1_accuracy']/0.3333 - 1)*100:.1f}% relative improvement)** over random choice, and Top-2 accuracy reaches **{choice_metrics['top2_accuracy']*100:.1f}%** (the chosen slot is in the model's top 2 in over 9 out of 10 checkouts).
-2. **Irreducible Stochastic Noise (Bayes Error Bound):** In the data generation process, choices are sampled with Gumbel utility shocks (scale = 0.35). Because choice behavior is inherently probabilistic, no model can achieve 100% deterministic accuracy on this dataset without severely overfitting random noise. The tuned XGBoost v2 model with within-order contrast features captures virtually 100% of the explainable structural preference signal.
-3. **Within-Order Contrast Features (v2):** The v2 model introduces 6 within-order contrast features (price_vs_order_mean, price_rank_in_order, norm_price_in_order, hour_vs_order_max_hour, is_latest_slot_in_order, is_earliest_slot_in_order) that encode each slot's *relative* attractiveness compared to its 2 sibling candidates. This discrete choice framing is the key driver of the significant metric improvements over v1.
-4. **Operational Scope:** Dynamic price recommendations balance expected revenue with slot capacity utilization under simulated elasticity for operational decision support.
+1. **Guessing scores 33.3%.** Each order has three slots and exactly one is chosen.
+2. **The best possible score is known.** The simulator adds random taste to every choice, so even its own formula reaches only {ceiling['top1_accuracy']*100:.1f}% Top-1 on these orders. A model can land slightly above or below that by luck.
+3. **The simulator is a logit model.** That favours the conditional logit. On real customer data the ranking of models could differ.
+4. **These are simulated choices.** They say nothing about real customers or revenue.
 """
 
 

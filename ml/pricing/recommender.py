@@ -21,7 +21,11 @@ from ml.config import (
     BASE_PRICE_FLOOR_MULTIPLIER,
     MODEL_FEATURES,
 )
-from ml.features.choice_set import CONTRAST_DECIMALS, build_choice_set_features
+from ml.features.choice_set import (
+    CONTRAST_DECIMALS,
+    build_choice_set_features,
+    choice_probabilities,
+)
 
 
 class PricingPolicyConfig(BaseModel):
@@ -105,11 +109,7 @@ class SlotPriceRecommender:
         add up to 1 within each order.
         """
         features = build_choice_set_features(rows, self.region_medians)
-        raw = pd.Series(
-            self.pipeline.predict_proba(features[MODEL_FEATURES])[:, 1], index=features.index
-        )
-        totals = raw.groupby(features["order_id"]).transform("sum")
-        return (raw / totals.clip(lower=1e-12)).to_numpy()
+        return choice_probabilities(self.pipeline, features, MODEL_FEATURES)
 
     def predict_choice_set(self, slots: List[Dict[str, Any]]) -> List[float]:
         """Return the probability of each slot being chosen, in the order given."""

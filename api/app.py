@@ -157,7 +157,7 @@ async def get_model_info():
     test_metrics = ml_state.get("test_metrics", {})
 
     return ModelInfoResponse(
-        model_version=metadata.get("model_version", "xgb-v2.0.0"),
+        model_version=metadata.get("model_version", "unknown"),
         winning_model=metadata.get("winning_model", "XGBoost"),
         is_calibrated=metadata.get("is_calibrated", False),
         feature_count=len(MODEL_FEATURES),
@@ -244,7 +244,7 @@ async def predict_slot(request: SlotPredictionRequest):
         probabilities = ml_state["pipeline"].predict_proba(df_input)[:, 1]
         p_booked = round(float(probabilities[0]), 4)
 
-        model_version = ml_state["metadata"].get("model_version", "xgb-v2.0.0")
+        model_version = ml_state["metadata"].get("model_version", "unknown")
 
         return SlotPredictionResponse(
             p_booked=p_booked,
@@ -278,7 +278,7 @@ async def predict_choice(request: ChoiceSetRequest):
     return ChoiceSetResponse(
         probabilities=[round(p, 4) for p in probabilities],
         most_likely_index=probabilities.index(max(probabilities)),
-        model_version=ml_state["metadata"].get("model_version", "xgb-v2.0.0"),
+        model_version=ml_state["metadata"].get("model_version", "unknown"),
         disclaimer="Estimated selection probabilities based on semi-synthetic choice model for decision support.",
     )
 
@@ -306,7 +306,7 @@ async def recommend_price(request: PriceRecommendationRequest):
         slot_data = request.slot.to_model_features()
         other_slots = [s.to_model_features() for s in request.other_slots or []]
         res = ml_state["recommender"].recommend_price(slot_data, policy_config, other_slots)
-        model_version = ml_state["metadata"].get("model_version", "xgb-v2.0.0")
+        model_version = ml_state["metadata"].get("model_version", "unknown")
 
         return PriceRecommendationResponse(
             recommended_price=res.recommended_price,

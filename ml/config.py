@@ -28,6 +28,7 @@ GENERATION_METADATA_FILE = DATA_PROCESSED / "generation_metadata.json"
 MODEL_PIPELINE_FILE = ARTIFACTS / "model_pipeline.joblib"
 MODEL_METADATA_FILE = ARTIFACTS / "model_metadata.json"
 REGION_MEDIANS_FILE = ARTIFACTS / "region_slot_medians.json"
+TUNING_FILE = ARTIFACTS / "hyperparameter_tuning.json"
 TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
 FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
 EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"
@@ -74,6 +75,16 @@ WITHIN_ORDER_FEATURES = [
 ]
 
 MODEL_FEATURES = RAW_MODEL_FEATURES + WITHIN_ORDER_FEATURES
+
+# The conditional logit uses only what plausibly differs between slots at checkout.
+# Order-level facts (region, category, distance) are the same for all three slots,
+# so they cannot change which one is chosen.
+CONDITIONAL_LOGIT_FEATURES = [
+    "price_vs_order_mean",
+    "is_peak_slot",
+    "lead_time_hours",
+    "slot_utilization_before_booking",
+]
 
 CATEGORICAL_FEATURES = [
     "customer_region",
