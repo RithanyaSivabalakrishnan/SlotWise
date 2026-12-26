@@ -16,7 +16,9 @@ from ml.config import (
     PEAK_SURCHARGE,
     PRICE_SENSITIVITY,
     RANDOM_SEED,
+    TEST_FRACTION,
     UTILITY_NOISE_SCALE,
+    VALIDATION_FRACTION,
     WEATHER_SURCHARGE,
 )
 
@@ -134,7 +136,10 @@ def generate_prices_and_labels() -> pd.DataFrame:
         return g.sample(
             n=1,
             weights="selection_probability_latent",
-            random_state=RANDOM_SEED,
+            # Pass the shared generator, not a fixed seed. A fixed seed would
+            # give every order the same random number and always favour the
+            # middle slot. rng is seeded once, so results stay reproducible.
+            random_state=rng,
         )
 
     selected = (
@@ -210,8 +215,10 @@ def generate_prices_and_labels() -> pd.DataFrame:
 
     # Add split here based on order_date quantiles.
     df = df.sort_values("order_date").reset_index(drop=True)
-    validation_cutoff = df["order_date"].quantile(1 - 0.30)
-    test_cutoff = df["order_date"].quantile(1 - 0.15)
+    validation_cutoff = df["order_date"].quantile(
+        1 - VALIDATION_FRACTION - TEST_FRACTION
+    )
+    test_cutoff = df["order_date"].quantile(1 - TEST_FRACTION)
 
     df["split"] = "train"
     df.loc[df["order_date"] >= validation_cutoff, "split"] = "validation"

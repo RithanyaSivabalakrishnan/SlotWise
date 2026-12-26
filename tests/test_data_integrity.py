@@ -109,3 +109,16 @@ def test_region_slot_median_train_only_isolation(dataset):
         tr_a["price_vs_region_slot_median"],
         tr_b["price_vs_region_slot_median"],
     )
+
+
+def test_choices_follow_simulated_probabilities(dataset):
+    """
+    Slots must be chosen about as often as the simulator intended.
+    Guards against re-seeding the sampler per order, which made the middle
+    slot win ~75% of the time regardless of its probability.
+    """
+    df = dataset.sort_values(["order_id", "slot_start_hour"])
+    position = df.groupby("order_id").cumcount()
+    rates = df.groupby(position)[["slot_selected", "selection_probability_latent"]].mean()
+    gap = (rates["slot_selected"] - rates["selection_probability_latent"]).abs()
+    assert (gap < 0.02).all(), f"Choice rates do not match intended probabilities:\n{rates}"
