@@ -126,7 +126,14 @@ PEAK_SURCHARGE = 25.0
 OFF_PEAK_DISCOUNT = 10.0
 WEATHER_SURCHARGE = 12.0
 
-PRICE_SENSITIVITY = 0.035
+# Each offered slot gets its own random discount or surcharge of up to 20%.
+# Without it, price and peak hours always move together, so no model could
+# tell "customers avoid high prices" apart from "customers like evenings".
+PRICE_VARIATION = 0.20
+
+# Design assumption, not measured from customers: paying 20% more than the
+# average price cancels out the appeal of a peak slot (PEAK_PREFERENCE).
+PRICE_SENSITIVITY = 1.1
 LEAD_TIME_SENSITIVITY = 0.012
 PEAK_PREFERENCE = 0.45
 FAILURE_RISK_SENSITIVITY = 1.20

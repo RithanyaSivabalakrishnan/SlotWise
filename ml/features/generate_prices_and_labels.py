@@ -15,6 +15,7 @@ from ml.config import (
     PEAK_PREFERENCE,
     PEAK_SURCHARGE,
     PRICE_SENSITIVITY,
+    PRICE_VARIATION,
     RANDOM_SEED,
     TEST_FRACTION,
     UTILITY_NOISE_SCALE,
@@ -54,11 +55,20 @@ def generate_prices_and_labels() -> pd.DataFrame:
     df["peak_surcharge"] = peak_surcharge
     df["weather_surcharge"] = weather_surcharge
 
+    # Independent price change per slot, so price also varies within peak
+    # and within off-peak slots.
+    price_multiplier = rng.uniform(
+        1 - PRICE_VARIATION, 1 + PRICE_VARIATION, size=len(df)
+    )
+
     df["slot_price"] = (
-        df["base_slot_price"]
-        + peak_surcharge
-        + weather_surcharge
-        - off_peak_discount
+        (
+            df["base_slot_price"]
+            + peak_surcharge
+            + weather_surcharge
+            - off_peak_discount
+        )
+        * price_multiplier
     ).round(2)
 
     floor = df["base_shipping_cost"] * BASE_PRICE_FLOOR_MULTIPLIER
@@ -235,6 +245,7 @@ def generate_prices_and_labels() -> pd.DataFrame:
         "validation_cutoff": str(validation_cutoff),
         "test_cutoff": str(test_cutoff),
         "price_sensitivity": PRICE_SENSITIVITY,
+        "price_variation": PRICE_VARIATION,
         "lead_time_sensitivity": LEAD_TIME_SENSITIVITY,
         "peak_preference": PEAK_PREFERENCE,
         "failure_risk_sensitivity": FAILURE_RISK_SENSITIVITY,
