@@ -89,3 +89,17 @@ def test_order_prices_endpoint(orders):
     assert len(body["slots"]) == 3
     assert body["average_price"] == pytest.approx(np.mean([s["slot_price"] for s in slots]), abs=0.02)
     assert sum(s["recommended_probability"] for s in body["slots"]) == pytest.approx(1, abs=1e-3)
+
+
+def test_nearly_full_slots_are_never_discounted(recommender, orders):
+    rows = orders.assign(slot_utilization_before_booking=np.tile([0.2, 0.4, 0.9], len(orders) // 3))
+    base = rows["base_shipping_cost"].to_numpy().reshape(-1, 3)
+    start = rows["slot_price"].to_numpy().reshape(-1, 3).clip(
+        base * BASE_PRICE_FLOOR_MULTIPLIER, base * BASE_PRICE_CEILING_MULTIPLIER
+    )
+    prices = recommender.recommend_order_prices(rows)[0]
+    assert (prices[:, 2] >= start[:, 2] - 0.02).all()
+
+    slots = engineer_within_order_features(rows)[MODEL_FEATURES].iloc[:3].to_dict("records")
+    single = recommender.recommend_price(slots[2], other_slots=slots[:2])
+    assert single.recommended_price >= start[0, 2] - 0.02

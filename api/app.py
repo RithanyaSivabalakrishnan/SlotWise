@@ -159,7 +159,7 @@ async def get_model_info():
 
     return ModelInfoResponse(
         model_version=metadata.get("model_version", "unknown"),
-        winning_model=metadata.get("winning_model", "XGBoost"),
+        winning_model=metadata.get("winning_model", "Unknown"),
         is_calibrated=metadata.get("is_calibrated", False),
         feature_count=len(MODEL_FEATURES),
         features=MODEL_FEATURES,
@@ -189,18 +189,13 @@ async def get_test_metrics():
 @app.get("/v1/experimentation-data", tags=["Model"])
 async def get_experimentation_data():
     """
-    Retrieve intermediate ML experiment results:
-    Feature selection algorithmic scores, correlation heatmap data,
-    train/test split sensitivity benchmarks, hyperparameter trials log,
-    and operational score formula evolution.
+    Results shown on the dashboard: the XGBoost tuning trials and the
+    simulated comparison of pricing policies.
     """
     results = {}
     files_map = {
-        "feature_selection": ARTIFACTS / "feature_selection_results.json",
-        "feature_correlation": ARTIFACTS / "feature_correlation.json",
-        "split_experiments": ARTIFACTS / "split_experiments.json",
         "hyperparameter_tuning": ARTIFACTS / "hyperparameter_tuning.json",
-        "operational_score_evolution": ARTIFACTS / "operational_score_evolution.json",
+        "pricing_simulation": ARTIFACTS / "pricing_simulation.json",
     }
 
     for key, file_path in files_map.items():

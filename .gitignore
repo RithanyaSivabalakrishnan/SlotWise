@@ -153,3 +153,5 @@ docs/
 # Scripts and tooling used for report, presentation, and screenshot generation
 ml/reporting/
 
+# Small sample that lets the tests run without the full dataset
+!tests/data/*.parquet

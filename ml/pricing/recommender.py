@@ -14,6 +14,8 @@ Each set of prices is scored by one formula:
   expected fullness = sum over slots of (chance of being chosen x utilisation)
 
 CAPACITY_WEIGHT is chosen by ml.evaluation.simulate_pricing, not by hand.
+
+One business rule sits on top: a slot that is already nearly full is never made cheaper.
 """
 
 from typing import Any, Dict, List, Optional
@@ -27,6 +29,7 @@ from ml.config import (
     CAPACITY_WEIGHT,
     MAX_PRICE_CHANGE,
     MODEL_FEATURES,
+    NEARLY_FULL,
 )
 from ml.features.choice_set import (
     CONTRAST_DECIMALS,
@@ -171,7 +174,8 @@ class SlotPriceRecommender:
         prices = np.empty((len(start), len(changes), 3))
         prices[:, :, :2] = (start[:, None, :2] * (1 + changes)).round(2)
         prices[:, :, 2] = (start.sum(axis=1)[:, None] - prices[:, :, :2].sum(axis=2)).round(2)
-        low = np.maximum(floor, start * (1 - MAX_PRICE_CHANGE))[:, None, :] - 0.011
+        lowest = np.where(utilization >= NEARLY_FULL, start, start * (1 - MAX_PRICE_CHANGE))
+        low = np.maximum(floor, lowest)[:, None, :] - 0.011
         high = np.minimum(ceiling, start * (1 + MAX_PRICE_CHANGE))[:, None, :] + 0.011
         allowed = ((prices >= low) & (prices <= high)).all(axis=2)
 
@@ -222,7 +226,8 @@ class SlotPriceRecommender:
         ceiling = round(base_cost * config.max_price_multiplier, 2)
         within_limits = floor <= current_price <= ceiling
         start = min(max(current_price, floor), ceiling)
-        lowest = max(floor, round(start * (1 - MAX_PRICE_CHANGE), 2))
+        nearly_full = utilization >= NEARLY_FULL
+        lowest = start if nearly_full else max(floor, round(start * (1 - MAX_PRICE_CHANGE), 2))
         highest = min(ceiling, round(start * (1 + MAX_PRICE_CHANGE), 2))
         options = set(np.linspace(lowest, highest, config.n_steps).round(2).tolist()) | {start}
         # The current price goes last. It is always scored for comparison, even when it
@@ -281,6 +286,8 @@ class SlotPriceRecommender:
             f"{best_probability * 100:.1f}% (now {current_probability * 100:.1f}%). "
             f"Main factors: {', '.join(reasons)}."
         )
+        if nearly_full:
+            explanation += " This slot is nearly full, so its price is not reduced."
         if not other_slots:
             explanation += " The other two slots were not supplied, so they are assumed to be average."
         if not within_limits:

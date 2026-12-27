@@ -24,6 +24,7 @@ from ml.config import (
     CAPACITY_WEIGHT,
     FINAL_DATASET_FILE,
     MODEL_PIPELINE_FILE,
+    NEARLY_FULL,
     PRICE_SENSITIVITY,
     PRICING_SIMULATION_FILE,
     RANDOM_SEED,
@@ -36,7 +37,6 @@ from ml.pricing.recommender import SlotPriceRecommender
 CANDIDATE_WEIGHTS = [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5]
 # Give up at most this share of the revenue gain to relieve nearly full slots.
 MAX_GAIN_GIVEN_UP = 0.10
-NEARLY_FULL = 0.75
 N_TRAIN_ORDERS = 5000
 N_TASTE_DRAWS = 300
 

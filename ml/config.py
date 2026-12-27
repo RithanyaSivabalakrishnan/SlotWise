@@ -138,6 +138,9 @@ BASE_PRICE_CEILING_MULTIPLIER = 2.5
 # A recommendation may move a price by at most 20%, the range seen in the training data.
 MAX_PRICE_CHANGE = 0.20
 
+# A slot at least this full is never made cheaper.
+NEARLY_FULL = 0.75
+
 # Chosen by ml.evaluation.simulate_pricing on training-period orders.
 CAPACITY_WEIGHT = 0.15
 
