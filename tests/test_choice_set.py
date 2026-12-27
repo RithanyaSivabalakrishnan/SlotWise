@@ -6,12 +6,13 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 
+from api.app import app
 from ml.config import FINAL_DATASET_FILE, MODEL_FEATURES, MODEL_PIPELINE_FILE
 from ml.features.choice_set import build_choice_set_features, fit_region_slot_medians
 from ml.pricing.recommender import SlotPriceRecommender
 from ml.training.train import engineer_within_order_features, fit_transform_region_slot_median
-from tests.client_adapter import LocalSyncClient
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +89,7 @@ def test_full_choice_set_recommendation(recommender, order_slots):
 
 
 def test_predict_choice_endpoint(order_slots):
-    client = LocalSyncClient()
+    client = TestClient(app)
     body = client.post("/v1/predict-choice", json={"slots": order_slots}).json()
     assert sum(body["probabilities"]) == pytest.approx(1.0, abs=1e-3)
     assert body["most_likely_index"] == int(np.argmax(body["probabilities"]))
@@ -96,7 +97,7 @@ def test_predict_choice_endpoint(order_slots):
 
 def test_choice_set_validation(order_slots):
     """Exactly three slots are needed, and all must belong to the same order."""
-    client = LocalSyncClient()
+    client = TestClient(app)
     assert client.post("/v1/predict-choice", json={"slots": order_slots[:2]}).status_code == 422
     moved = [{**order_slots[0], "distance_km": 999.0}, *order_slots[1:]]
     assert client.post("/v1/predict-choice", json={"slots": moved}).status_code == 422
@@ -104,7 +105,7 @@ def test_choice_set_validation(order_slots):
 
 def test_recommend_price_accepts_other_slots(order_slots):
     """Old single-slot requests keep working; adding the rivals switches to exact mode."""
-    client = LocalSyncClient()
+    client = TestClient(app)
     single = client.post("/v1/recommend-price", json={"slot": order_slots[0]}).json()
     full = client.post(
         "/v1/recommend-price", json={"slot": order_slots[0], "other_slots": order_slots[1:]}

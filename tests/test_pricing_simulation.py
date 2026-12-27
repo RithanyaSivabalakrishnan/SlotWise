@@ -8,7 +8,9 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 
+from api.app import app
 from ml.config import (
     BASE_PRICE_CEILING_MULTIPLIER,
     BASE_PRICE_FLOOR_MULTIPLIER,
@@ -21,7 +23,6 @@ from ml.config import (
 )
 from ml.features.choice_set import engineer_within_order_features
 from ml.pricing.recommender import PricingPolicyConfig, SlotPriceRecommender, policy_score
-from tests.client_adapter import LocalSyncClient
 
 
 @pytest.fixture(scope="module")
@@ -85,7 +86,7 @@ def test_config_uses_the_simulated_weight():
 
 def test_order_prices_endpoint(orders):
     slots = engineer_within_order_features(orders)[MODEL_FEATURES].iloc[:3].to_dict("records")
-    body = LocalSyncClient().post("/v1/recommend-order-prices", json={"slots": slots}).json()
+    body = TestClient(app).post("/v1/recommend-order-prices", json={"slots": slots}).json()
     assert len(body["slots"]) == 3
     assert body["average_price"] == pytest.approx(np.mean([s["slot_price"] for s in slots]), abs=0.02)
     assert sum(s["recommended_probability"] for s in body["slots"]) == pytest.approx(1, abs=1e-3)

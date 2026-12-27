@@ -91,14 +91,14 @@ score = expected revenue − 0.15 × average price × expected fullness
 
 ## Run it
 
-Needs Python 3.10 or newer.
+Needs Python 3.10 to 3.13.
 
 ```bash
 git clone https://github.com/RithanyaSivabalakrishnan/SlotWise.git
 cd SlotWise
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 uvicorn api.app:app --reload     # dashboard: http://127.0.0.1:8000
 python -m pytest                 # uses a small sample if the full dataset is missing
@@ -127,6 +127,15 @@ python -m ml.evaluation.simulate_pricing
 
 </details>
 
+## Deploy on Vercel
+
+The repository is ready to import as a Vercel project. No environment variables are needed.
+
+- `requirements.txt` holds only the packages the API needs, about 270 MB installed. Vercel allows 500 MB.
+- `app.py` is where Vercel looks for the app. It only imports `api/app.py`. Do not add a `pyproject.toml`, because Vercel would then ignore `requirements.txt`.
+- `vercel.json` selects the FastAPI preset, and `.vercelignore` leaves out tests and data.
+- The first visit after a quiet period is slower, because the server has to start.
+
 ## API
 
 Interactive documentation is at `/docs`.
@@ -138,11 +147,12 @@ Interactive documentation is at `/docs`.
 | `POST /v1/recommend-price` | Price and price curve for one slot; add `other_slots` for exact results |
 | `POST /v1/predict-slot` | Approximate chance for one slot on its own |
 | `GET /v1/model-info`, `GET /v1/test-metrics`, `GET /v1/experimentation-data` | Model details and results |
-| `GET /health` | Service status |
+| `GET /health` | Returns 503 if the model is not loaded |
 
 ## Project structure
 
 ```
+app.py                                Entry point for Vercel
 api/app.py                            API routes
 api/schemas.py                        Input and output checks
 api/static/index.html                 Dashboard
@@ -156,6 +166,8 @@ ml/evaluation/evaluate_model.py       Test-set evaluation
 ml/evaluation/simulate_pricing.py     Pricing policy comparison
 ml/pricing/recommender.py             Pricing policy
 ml/artifacts/                         Saved model and results
+requirements.txt                      Packages for the API
+requirements-dev.txt                  Extra packages for training and tests
 tests/                                Automated tests
 ```
 
