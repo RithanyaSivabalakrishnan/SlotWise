@@ -178,6 +178,22 @@ class PriceRecommendationRequest(BaseModel):
         return self
 
 
+class OrderSlotPrice(BaseModel):
+    current_price: float
+    recommended_price: float
+    current_probability: float
+    recommended_probability: float
+
+
+class OrderPricesResponse(BaseModel):
+    slots: List[OrderSlotPrice] = Field(..., description="One entry per slot, in request order.")
+    average_price: float = Field(..., description="Average of the recommended prices.")
+    current_expected_revenue: float
+    recommended_expected_revenue: float
+    model_version: str
+    disclaimer: str
+
+
 class PriceRecommendationResponse(BaseModel):
     recommended_price: float
     current_price: float

@@ -1,4 +1,5 @@
 import json
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -24,24 +25,38 @@ from ml.config import (
 )
 
 
-def observable_utility(df: pd.DataFrame) -> pd.Series:
+def list_price(df: pd.DataFrame) -> pd.Series:
+    """The rule-based price: base price plus fixed peak and weather adjustments."""
+    off_peak_discount = (1 - df["is_peak_slot"]) * OFF_PEAK_DISCOUNT
+    return (
+        df["base_slot_price"] + df["peak_surcharge"] + df["weather_surcharge"] - off_peak_discount
+    )
+
+
+def observable_utility(
+    df: pd.DataFrame,
+    reference: Optional[pd.DataFrame] = None,
+    price_sensitivity: float = PRICE_SENSITIVITY,
+) -> pd.Series:
     """
     The simulated customer's appeal score for each slot, before random taste.
-    Pass the full dataset: price and lead time are standardised over all rows.
+    Price and lead time are standardised with the averages of reference, which must be
+    the full dataset. It defaults to df itself.
     Evaluation also uses this to work out the best score any model could reach.
     """
+    reference = df if reference is None else reference
     normalized_price = (
-        (df["slot_price"] - df["slot_price"].mean())
-        / (df["slot_price"].std() + 1e-9)
+        (df["slot_price"] - reference["slot_price"].mean())
+        / (reference["slot_price"].std() + 1e-9)
     )
 
     normalized_lead_time = (
-        (df["lead_time_hours"] - df["lead_time_hours"].mean())
-        / (df["lead_time_hours"].std() + 1e-9)
+        (df["lead_time_hours"] - reference["lead_time_hours"].mean())
+        / (reference["lead_time_hours"].std() + 1e-9)
     )
 
     return (
-        -PRICE_SENSITIVITY * normalized_price
+        -price_sensitivity * normalized_price
         - LEAD_TIME_SENSITIVITY * normalized_lead_time
         + PEAK_PREFERENCE * df["is_peak_slot"]
         - FAILURE_RISK_SENSITIVITY * df["estimated_failure_risk"]
@@ -63,7 +78,6 @@ def generate_prices_and_labels() -> pd.DataFrame:
     ).fillna(0.0)
 
     peak_surcharge = df["is_peak_slot"] * PEAK_SURCHARGE
-    off_peak_discount = (1 - df["is_peak_slot"]) * OFF_PEAK_DISCOUNT
 
     bad_weather = df["weather_condition"].isin(
         ["Rainy", "Stormy", "Foggy"]
@@ -86,13 +100,7 @@ def generate_prices_and_labels() -> pd.DataFrame:
     )
 
     df["slot_price"] = (
-        (
-            df["base_slot_price"]
-            + peak_surcharge
-            + weather_surcharge
-            - off_peak_discount
-        )
-        * price_multiplier
+        list_price(df) * price_multiplier
     ).round(2)
 
     floor = df["base_shipping_cost"] * BASE_PRICE_FLOOR_MULTIPLIER

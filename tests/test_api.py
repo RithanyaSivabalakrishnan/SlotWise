@@ -152,11 +152,6 @@ def test_predict_slot_utilization_auto_normalized(client, valid_slot_payload):
     assert 0.0 <= data["p_booked"] <= 1.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known issue: pricing weights were set by hand for the old model and now push most "
-    "prices to the lower limit. Remove this marker once the weights are recalibrated.",
-)
 def test_recommend_price_scenario_variance(client, valid_slot_payload):
     """
     POST /v1/recommend-price should respond with different recommended prices

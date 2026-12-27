@@ -23,6 +23,7 @@ from api.schemas import (
     ChoiceSetResponse,
     HealthResponse,
     ModelInfoResponse,
+    OrderPricesResponse,
     PriceRecommendationRequest,
     PriceRecommendationResponse,
     SlotPredictionRequest,
@@ -336,6 +337,45 @@ async def recommend_price(request: PriceRecommendationRequest):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Pricing recommendation calculation error: {str(e)}",
         )
+
+
+@app.post("/v1/recommend-order-prices", response_model=OrderPricesResponse, tags=["Pricing"])
+async def recommend_order_prices(request: ChoiceSetRequest):
+    """
+    Recommend prices for all three slots of an order together.
+    The average price stays the same (to the cent) unless a current price breaks the limits.
+    """
+    ensure_artifacts_loaded()
+    recommender = ml_state["recommender"]
+    if recommender is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Price recommendation engine is not loaded.",
+        )
+
+    slots = [slot.to_model_features() for slot in request.slots]
+    current = [slot["slot_price"] for slot in slots]
+    recommended = recommender.recommend_order_prices(pd.DataFrame(slots))[0][0].tolist()
+    before = recommender.predict_choice_set(slots)
+    after = recommender.predict_choice_set(
+        [{**slot, "slot_price": price} for slot, price in zip(slots, recommended)]
+    )
+    return OrderPricesResponse(
+        slots=[
+            {
+                "current_price": round(c, 2),
+                "recommended_price": round(r, 2),
+                "current_probability": round(b, 4),
+                "recommended_probability": round(a, 4),
+            }
+            for c, r, b, a in zip(current, recommended, before, after)
+        ],
+        average_price=round(sum(recommended) / len(recommended), 2),
+        current_expected_revenue=round(sum(p * q for p, q in zip(current, before)), 2),
+        recommended_expected_revenue=round(sum(p * q for p, q in zip(recommended, after)), 2),
+        model_version=ml_state["metadata"].get("model_version", "unknown"),
+        disclaimer="Decision support only, based on simulated customers. It does not predict real revenue.",
+    )
 
 
 # Dashboard HTML Endpoint

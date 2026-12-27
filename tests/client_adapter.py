@@ -17,6 +17,7 @@ from api.app import (
     health_check,
     predict_choice,
     predict_slot,
+    recommend_order_prices,
     recommend_price,
 )
 from api.schemas import ChoiceSetRequest, PriceRecommendationRequest, SlotPredictionRequest
@@ -91,6 +92,12 @@ class LocalSyncClient:
             try:
                 req = ChoiceSetRequest(**(json or {}))
                 return MockResponse(200, _run_coro(predict_choice(req)).model_dump())
+            except ValidationError as ve:
+                return MockResponse(422, {"detail": ve.errors(include_context=False)})
+        elif path == "/v1/recommend-order-prices":
+            try:
+                req = ChoiceSetRequest(**(json or {}))
+                return MockResponse(200, _run_coro(recommend_order_prices(req)).model_dump())
             except ValidationError as ve:
                 return MockResponse(422, {"detail": ve.errors(include_context=False)})
         elif path == "/v1/recommend-price":

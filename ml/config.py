@@ -29,6 +29,7 @@ MODEL_PIPELINE_FILE = ARTIFACTS / "model_pipeline.joblib"
 MODEL_METADATA_FILE = ARTIFACTS / "model_metadata.json"
 REGION_MEDIANS_FILE = ARTIFACTS / "region_slot_medians.json"
 TUNING_FILE = ARTIFACTS / "hyperparameter_tuning.json"
+PRICING_SIMULATION_FILE = ARTIFACTS / "pricing_simulation.json"
 TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
 FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
 EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"
@@ -133,6 +134,12 @@ MAX_LEAD_TIME_HOURS = 72
 
 BASE_PRICE_FLOOR_MULTIPLIER = 0.5
 BASE_PRICE_CEILING_MULTIPLIER = 2.5
+
+# A recommendation may move a price by at most 20%, the range seen in the training data.
+MAX_PRICE_CHANGE = 0.20
+
+# Chosen by ml.evaluation.simulate_pricing on training-period orders.
+CAPACITY_WEIGHT = 0.15
 
 PEAK_SURCHARGE = 25.0
 OFF_PEAK_DISCOUNT = 10.0
