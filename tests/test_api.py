@@ -57,20 +57,12 @@ def test_test_metrics_endpoint(client):
 
 
 def test_experimentation_data_endpoint(client):
-    """GET /v1/experimentation-data should return all 5 R&D experiment artifacts."""
+    """GET /v1/experimentation-data should return the tuning and pricing results."""
     resp = client.get("/v1/experimentation-data")
     assert resp.status_code == 200
     data = resp.json()
-    assert "feature_selection" in data
-    assert "feature_correlation" in data
-    assert "split_experiments" in data
-    assert "hyperparameter_tuning" in data
-    assert "operational_score_evolution" in data
-    assert data["feature_selection"]["features_evaluated"] == 33
-    assert len(data["feature_selection"]["rankings"]) == 33
-    assert len(data["split_experiments"]["split_comparisons"]) == 5
-    assert len(data["hyperparameter_tuning"]["trials"]) == 8
-    assert len(data["operational_score_evolution"]["versions"]) == 4
+    assert len(data["hyperparameter_tuning"]["trials"]) == data["hyperparameter_tuning"]["n_trials"]
+    assert {"flat", "rule_based", "model_based"} <= set(data["pricing_simulation"]["test_period"])
 
 
 def test_dashboard_endpoint(client):

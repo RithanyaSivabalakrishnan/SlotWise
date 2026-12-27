@@ -4,7 +4,7 @@ Validates exact feature types, domain ranges, and categorical values.
 """
 
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 RegionType = Literal["East", "South", "North", "Central", "West"]
@@ -115,6 +115,37 @@ class SlotPredictionRequest(BaseModel):
         return self.model_dump()
 
 
+# The model is trained on orders with exactly three offered slots.
+SLOTS_PER_ORDER = 3
+ORDER_LEVEL_FIELDS = ("customer_region", "shipping_mode", "base_shipping_cost", "distance_km")
+
+
+def check_same_order(slots: List[SlotPredictionRequest]) -> None:
+    """Slots offered together must describe the same customer order."""
+    for field in ORDER_LEVEL_FIELDS:
+        if len({getattr(slot, field) for slot in slots}) > 1:
+            raise ValueError(f"All slots in one order must have the same {field}.")
+
+
+class ChoiceSetRequest(BaseModel):
+    """All slots offered to one customer. Comparison features are calculated by the server."""
+    slots: List[SlotPredictionRequest] = Field(
+        ..., min_length=SLOTS_PER_ORDER, max_length=SLOTS_PER_ORDER
+    )
+
+    @model_validator(mode="after")
+    def validate_same_order(self) -> "ChoiceSetRequest":
+        check_same_order(self.slots)
+        return self
+
+
+class ChoiceSetResponse(BaseModel):
+    probabilities: List[float] = Field(..., description="Choice probability per slot, in request order. Adds up to 1.")
+    most_likely_index: int = Field(..., description="Position of the most likely slot in the request.")
+    model_version: str
+    disclaimer: str
+
+
 class SlotPredictionResponse(BaseModel):
     p_booked: float = Field(..., ge=0.0, le=1.0, description="Estimated probability customer selects this slot.")
     model_version: str = Field(..., description="Active production model identifier.")
@@ -130,9 +161,37 @@ class PriceCandidatePointSchema(BaseModel):
 
 class PriceRecommendationRequest(BaseModel):
     slot: SlotPredictionRequest
+    other_slots: Optional[List[SlotPredictionRequest]] = Field(
+        default=None,
+        min_length=SLOTS_PER_ORDER - 1,
+        max_length=SLOTS_PER_ORDER - 1,
+        description="The other two slots shown to the customer. Without them, results are approximate.",
+    )
     min_price_multiplier: Optional[float] = Field(default=0.5, ge=0.1, le=2.0)
     max_price_multiplier: Optional[float] = Field(default=2.5, ge=1.0, le=5.0)
     n_steps: Optional[int] = Field(default=16, ge=5, le=50)
+
+    @model_validator(mode="after")
+    def validate_same_order(self) -> "PriceRecommendationRequest":
+        if self.other_slots:
+            check_same_order([self.slot, *self.other_slots])
+        return self
+
+
+class OrderSlotPrice(BaseModel):
+    current_price: float
+    recommended_price: float
+    current_probability: float
+    recommended_probability: float
+
+
+class OrderPricesResponse(BaseModel):
+    slots: List[OrderSlotPrice] = Field(..., description="One entry per slot, in request order.")
+    average_price: float = Field(..., description="Average of the recommended prices.")
+    current_expected_revenue: float
+    recommended_expected_revenue: float
+    model_version: str
+    disclaimer: str
 
 
 class PriceRecommendationResponse(BaseModel):
@@ -145,6 +204,9 @@ class PriceRecommendationResponse(BaseModel):
     policy_explanation: str
     decision_support_disclaimer: str
     model_version: str
+    used_full_choice_set: bool = Field(
+        default=False, description="True when the other offered slots were used in the calculation."
+    )
 
 
 class HealthResponse(BaseModel):

@@ -15,10 +15,12 @@ from api.app import (
     get_model_info,
     get_test_metrics,
     health_check,
+    predict_choice,
     predict_slot,
+    recommend_order_prices,
     recommend_price,
 )
-from api.schemas import PriceRecommendationRequest, SlotPredictionRequest
+from api.schemas import ChoiceSetRequest, PriceRecommendationRequest, SlotPredictionRequest
 
 
 def _run_coro(coro):
@@ -85,7 +87,19 @@ class LocalSyncClient:
                 data = res.model_dump() if hasattr(res, "model_dump") else res.dict()
                 return MockResponse(200, data)
             except ValidationError as ve:
-                return MockResponse(422, {"detail": ve.errors()})
+                return MockResponse(422, {"detail": ve.errors(include_context=False)})
+        elif path == "/v1/predict-choice":
+            try:
+                req = ChoiceSetRequest(**(json or {}))
+                return MockResponse(200, _run_coro(predict_choice(req)).model_dump())
+            except ValidationError as ve:
+                return MockResponse(422, {"detail": ve.errors(include_context=False)})
+        elif path == "/v1/recommend-order-prices":
+            try:
+                req = ChoiceSetRequest(**(json or {}))
+                return MockResponse(200, _run_coro(recommend_order_prices(req)).model_dump())
+            except ValidationError as ve:
+                return MockResponse(422, {"detail": ve.errors(include_context=False)})
         elif path == "/v1/recommend-price":
             try:
                 req = PriceRecommendationRequest(**(json or {}))
@@ -93,6 +107,6 @@ class LocalSyncClient:
                 data = res.model_dump() if hasattr(res, "model_dump") else res.dict()
                 return MockResponse(200, data)
             except ValidationError as ve:
-                return MockResponse(422, {"detail": ve.errors()})
+                return MockResponse(422, {"detail": ve.errors(include_context=False)})
         return MockResponse(404, {"detail": "Not Found"})
 

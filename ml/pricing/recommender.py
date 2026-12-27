@@ -1,14 +1,21 @@
 """
-Transparent Dynamic Delivery Slot Price Recommendation Policy.
+Transparent delivery slot pricing policy.
 
-Evaluates candidate prices in a ±40% band around the current offered price
-(hard-bounded by config multipliers on base_cost as guardrails).
+The policy moves price between the slots of one order and keeps their average price
+the same. This matters: the simulated customers always choose one of the offered
+slots, so the data cannot show how many people would leave if every price went up.
+Raising all prices would look like free revenue, and the policy must not claim it.
 
-Multi-factor scoring objective per candidate price p:
-  score(p) = (p × prob(p))              ← net expected revenue
-             × (prob(p)/prob_anchor)^β  ← conversion-drop protection
-             × exp(-γ × (u-0.5) × Δp%) ← utilization alignment
-             × (1 + 0.35 × context_reward(p)) ← peak/weather/lead-time/distance
+Each set of prices is scored by one formula:
+
+  score = expected revenue - CAPACITY_WEIGHT x average price x expected fullness
+
+  expected revenue  = sum over slots of (chance of being chosen x price)
+  expected fullness = sum over slots of (chance of being chosen x utilisation)
+
+CAPACITY_WEIGHT is chosen by ml.evaluation.simulate_pricing, not by hand.
+
+One business rule sits on top: a slot that is already nearly full is never made cheaper.
 """
 
 from typing import Any, Dict, List, Optional
@@ -19,8 +26,19 @@ from pydantic import BaseModel, Field, field_validator
 from ml.config import (
     BASE_PRICE_CEILING_MULTIPLIER,
     BASE_PRICE_FLOOR_MULTIPLIER,
+    CAPACITY_WEIGHT,
+    MAX_PRICE_CHANGE,
     MODEL_FEATURES,
+    NEARLY_FULL,
 )
+from ml.features.choice_set import (
+    CONTRAST_DECIMALS,
+    build_choice_set_features,
+    choice_probabilities,
+)
+
+# Assumed utilisation of rival slots when the caller does not describe them.
+UNKNOWN_RIVAL_UTILIZATION = 0.5
 
 
 class PricingPolicyConfig(BaseModel):
@@ -35,6 +53,12 @@ class PricingPolicyConfig(BaseModel):
         ge=1.0,
         le=5.0,
         description="Maximum price multiplier applied to base shipping cost.",
+    )
+    capacity_weight: float = Field(
+        default=CAPACITY_WEIGHT,
+        ge=0.0,
+        le=5.0,
+        description="How strongly to steer customers away from nearly full slots.",
     )
     n_steps: int = Field(
         default=16,
@@ -68,85 +92,123 @@ class PriceRecommendationResult(BaseModel):
     candidate_curve: List[PriceCandidatePoint]
     policy_explanation: str
     decision_support_disclaimer: str
+    used_full_choice_set: bool = False
+
+
+def policy_score(prices, probabilities, utilization, capacity_weight):
+    """Score for one or many price sets. The last axis holds the slots of an order."""
+    revenue = (probabilities * prices).sum(axis=-1)
+    fullness = (probabilities * utilization).sum(axis=-1)
+    return revenue - capacity_weight * prices.mean(axis=-1) * fullness
 
 
 class SlotPriceRecommender:
-    """
-    Transparent price recommender using a multi-factor operational scoring policy.
+    """Recommends prices for one slot, or for all the slots of one or more orders."""
 
-    The candidate range is anchored around the current offered price (slot_price)
-    at ±40%, further bounded by hard guardrails (base_cost × multipliers).
-    Each candidate is scored using:
-      1. Net expected revenue: p × prob(p)
-      2. Conversion-drop protection: (prob(p)/prob_anchor)^1.8
-      3. Utilization alignment: penalise price increases when near-capacity,
-         reward when slack
-      4. Contextual target: Gaussian reward peaking at ctx_factor × current_price
-         driven by peak, weather, lead-time, and distance signals
-    """
-
-    _CONV_EXPONENT: float = 1.8   # conversion-drop penalty exponent
-    _UTIL_GAMMA: float = 3.5       # utilization alignment strength
-    _ANCHOR_BAND: float = 0.40     # ±40% from current price
-
-    def __init__(self, pipeline: Any):
+    def __init__(self, pipeline: Any, region_medians: Optional[Dict[str, Any]] = None):
         self.pipeline = pipeline
+        self.region_medians = region_medians
 
     # ------------------------------------------------------------------
-    # Context factor from operational signals
+    # Booking probabilities
     # ------------------------------------------------------------------
-    def _context_factor(self, slot_data: Dict[str, Any]) -> float:
+    def _predict_choice_sets(self, rows: pd.DataFrame) -> np.ndarray:
+        """Predict for complete choice sets (rows sharing an order_id)."""
+        features = build_choice_set_features(rows, self.region_medians)
+        return choice_probabilities(self.pipeline, features, MODEL_FEATURES)
+
+    def predict_choice_set(self, slots: List[Dict[str, Any]]) -> List[float]:
+        """Return the probability of each slot being chosen, in the order given."""
+        return [float(p) for p in self._predict_choice_sets(pd.DataFrame(slots).assign(order_id=0))]
+
+    def _predict_single_slot(self, slot_data: Dict[str, Any], prices: np.ndarray) -> np.ndarray:
+        """Approximate probabilities when the rival slots are unknown."""
+        current_price = float(slot_data["slot_price"])
+        distance_km = max(0.1, float(slot_data["distance_km"]))
+        median = current_price - float(slot_data.get("price_vs_region_slot_median", 0.0))
+        order_mean = current_price - float(slot_data.get("price_vs_order_mean", 0.0))
+        rows = pd.DataFrame(
+            [
+                {
+                    **slot_data,
+                    "slot_price": price,
+                    "price_per_km": round(price / distance_km, 3),
+                    "price_vs_region_slot_median": round(price - median, 2),
+                    "price_vs_order_mean": round(price - order_mean, CONTRAST_DECIMALS),
+                }
+                for price in prices
+            ]
+        )
+        missing = [col for col in MODEL_FEATURES if col not in rows.columns]
+        if missing:
+            raise ValueError(f"Missing required features for model evaluation: {missing}")
+        return self.pipeline.predict_proba(rows[MODEL_FEATURES])[:, 1]
+
+    # ------------------------------------------------------------------
+    # All slots of each order together
+    # ------------------------------------------------------------------
+    def recommend_order_prices(
+        self,
+        orders: pd.DataFrame,
+        config: Optional[PricingPolicyConfig] = None,
+        capacity_weights: Optional[List[float]] = None,
+    ) -> List[np.ndarray]:
         """
-        Returns a price-adjustment multiplier in [0.70, 1.45] based on:
-        - Peak slot: +8%    (demand premium)
-        - Stormy/Rainy/Foggy: +6%  (weather surcharge)
-        - Lead time < 12 h: +7%    (urgency surcharge)
-        - Lead time > 60 h: -5%    (stimulate far-future bookings)
-        - Distance > 30 km: +4%    (long-haul cost recovery)
-        - Utilization > 0.75: -8%  (near-capacity: shed demand)
-        - Utilization < 0.25: -6%  (slack: stimulate at lower price)
+        Best prices for complete three-slot orders. Rows of an order must be adjacent.
+
+        Tries price changes of up to MAX_PRICE_CHANGE on two slots; the third slot
+        absorbs the difference, so the order's average price never changes.
+        Returns one (orders x 3) price array per capacity weight.
         """
-        factor = 1.0
+        config = config or PricingPolicyConfig()
+        weights = capacity_weights or [config.capacity_weight]
+        current = orders["slot_price"].to_numpy(dtype=float).reshape(-1, 3)
+        utilization = orders["slot_utilization_before_booking"].to_numpy(dtype=float).reshape(-1, 3)
+        base_cost = orders["base_shipping_cost"].to_numpy(dtype=float).reshape(-1, 3)
+        floor = base_cost * config.min_price_multiplier
+        ceiling = base_cost * config.max_price_multiplier
+        start = current.clip(floor, ceiling)
 
-        is_peak = int(slot_data.get("is_peak_slot", 0))
-        weather = str(slot_data.get("weather_condition", "Clear"))
-        lead_time = float(slot_data.get("lead_time_hours", 24.0))
-        distance_km = float(slot_data.get("distance_km", 10.0))
-        utilization = float(slot_data.get("slot_utilization_before_booking", 0.5))
+        steps = np.linspace(-MAX_PRICE_CHANGE, MAX_PRICE_CHANGE, 9)
+        changes = np.array([(a, b) for a in steps for b in steps])
+        prices = np.empty((len(start), len(changes), 3))
+        prices[:, :, :2] = (start[:, None, :2] * (1 + changes)).round(2)
+        prices[:, :, 2] = (start.sum(axis=1)[:, None] - prices[:, :, :2].sum(axis=2)).round(2)
+        lowest = np.where(utilization >= NEARLY_FULL, start, start * (1 - MAX_PRICE_CHANGE))
+        low = np.maximum(floor, lowest)[:, None, :] - 0.011
+        high = np.minimum(ceiling, start * (1 + MAX_PRICE_CHANGE))[:, None, :] + 0.011
+        allowed = ((prices >= low) & (prices <= high)).all(axis=2)
 
-        if is_peak:
-            factor *= 1.08
-        if weather in ("Stormy", "Rainy", "Foggy"):
-            factor *= 1.06
-        if lead_time < 12.0:
-            factor *= 1.07
-        elif lead_time > 60.0:
-            factor *= 0.95
-        if distance_km > 30.0:
-            factor *= 1.04
-        if utilization > 0.75:
-            factor *= 1.08  # High capacity scarcity -> scarcity premium
-        elif utilization < 0.25:
-            factor *= 0.94  # Slack capacity -> discount to stimulate volume
+        rows = orders.iloc[np.repeat(np.arange(len(orders)).reshape(-1, 3), len(changes), axis=0).ravel()]
+        rows = rows.reset_index(drop=True)
+        rows["slot_price"] = prices.reshape(-1)
+        rows["order_id"] = np.arange(len(rows)) // 3
+        probabilities = self._predict_choice_sets(rows).reshape(prices.shape)
 
-        return float(np.clip(factor, 0.70, 1.45))
+        results = []
+        for weight in weights:
+            score = policy_score(prices, probabilities, utilization[:, None, :], weight)
+            best = np.where(allowed, score, -np.inf).argmax(axis=1)
+            results.append(prices[np.arange(len(prices)), best])
+        return results
 
     # ------------------------------------------------------------------
-    # Main recommendation method
+    # One slot
     # ------------------------------------------------------------------
     def recommend_price(
         self,
         slot_data: Dict[str, Any],
         config: Optional[PricingPolicyConfig] = None,
+        other_slots: Optional[List[Dict[str, Any]]] = None,
     ) -> PriceRecommendationResult:
         """
-        Evaluate candidate prices and recommend the one with the highest
-        multi-factor operational score.
-        """
-        if config is None:
-            config = PricingPolicyConfig()
+        Recommend a price for one slot, assuming the rival slots move the other way so
+        that the order's average price stays the same.
 
-        # --- Validate inputs ------------------------------------------------
+        Pass other_slots (the rival slots shown to the customer) for accurate
+        probabilities. Without them the rivals are assumed to be average slots.
+        """
+        config = config or PricingPolicyConfig()
         base_cost = float(slot_data.get("base_shipping_cost", 100.0))
         current_price = float(slot_data.get("slot_price", base_cost))
         distance_km = max(0.1, float(slot_data.get("distance_km", 10.0)))
@@ -159,178 +221,97 @@ class SlotPriceRecommender:
         if not (0.0 <= utilization <= 1.0):
             raise ValueError("slot_utilization_before_booking must be between 0.0 and 1.0.")
 
-        # --- Candidate price range anchored on current_price ----------------
-        hard_floor = max(1.0, round(base_cost * config.min_price_multiplier, 2))
-        hard_ceiling = round(base_cost * config.max_price_multiplier, 2)
+        # --- Prices to try ---------------------------------------------------
+        floor = max(1.0, round(base_cost * config.min_price_multiplier, 2))
+        ceiling = round(base_cost * config.max_price_multiplier, 2)
+        within_limits = floor <= current_price <= ceiling
+        start = min(max(current_price, floor), ceiling)
+        nearly_full = utilization >= NEARLY_FULL
+        lowest = start if nearly_full else max(floor, round(start * (1 - MAX_PRICE_CHANGE), 2))
+        highest = min(ceiling, round(start * (1 + MAX_PRICE_CHANGE), 2))
+        options = set(np.linspace(lowest, highest, config.n_steps).round(2).tolist()) | {start}
+        # The current price goes last. It is always scored for comparison, even when it
+        # is outside the limits and cannot be recommended.
+        tried = np.array([*sorted(options), current_price])
 
-        anchor_floor = max(hard_floor, round(current_price * (1.0 - self._ANCHOR_BAND), 2))
-        anchor_ceiling = min(hard_ceiling, round(current_price * (1.0 + self._ANCHOR_BAND), 2))
-
-        # Guarantee a non-degenerate range
-        if anchor_floor >= anchor_ceiling:
-            anchor_floor = max(hard_floor, round(current_price * 0.85, 2))
-            anchor_ceiling = min(hard_ceiling, round(current_price * 1.20, 2))
-        if anchor_floor >= anchor_ceiling:
-            anchor_floor, anchor_ceiling = hard_floor, hard_ceiling
-        if anchor_floor >= anchor_ceiling:
-            raise ValueError(f"Invalid price bounds: min {anchor_floor} >= max {anchor_ceiling}.")
-
-        candidate_prices = np.linspace(anchor_floor, anchor_ceiling, config.n_steps).round(2).tolist()
-        if current_price not in candidate_prices:
-            candidate_prices.append(current_price)
-            candidate_prices = sorted(list(set(candidate_prices)))
-
-        # --- Build evaluation DataFrame -------------------------------------
-        region_median_offset = float(slot_data.get("price_vs_region_slot_median", 0.0))
-        implicit_median = current_price - region_median_offset
-
-        order_mean_offset = float(slot_data.get("price_vs_order_mean", 0.0))
-        implicit_order_mean = current_price - order_mean_offset
-
-        records = []
-        base_record = dict(slot_data)
-        for p in candidate_prices:
-            row = dict(base_record)
-            row["slot_price"] = p
-            row["price_per_km"] = round(p / distance_km, 3)
-            row["price_vs_region_slot_median"] = round(p - implicit_median, 2)
-            row["price_vs_order_mean"] = round(p - implicit_order_mean, 2)
-            records.append(row)
-
-        eval_df = pd.DataFrame(records)
-        for col in MODEL_FEATURES:
-            if col not in eval_df.columns:
-                raise ValueError(f"Missing required feature for model evaluation: '{col}'")
-
-        X_eval = eval_df[MODEL_FEATURES]
-        probabilities = self.pipeline.predict_proba(X_eval)[:, 1]
-
-        # --- Anchor probability at current_price ----------------------------
-        try:
-            anchor_idx = candidate_prices.index(current_price)
-            anchor_prob = float(probabilities[anchor_idx])
-        except ValueError:
-            anchor_prob = float(np.interp(current_price, candidate_prices, probabilities))
-        anchor_prob = max(anchor_prob, 1e-6)
-
-        # --- Context factor -------------------------------------------------
-        ctx_factor = self._context_factor(slot_data)
-        target_price = current_price * ctx_factor
-
-        # --- Score candidates -----------------------------------------------
-        curve_points: List[PriceCandidatePoint] = []
-        best_price = current_price
-        best_score = -float("inf")
-        best_prob = anchor_prob
-        current_prob = anchor_prob
-
-        for p, prob in zip(candidate_prices, probabilities):
-            prob = float(prob)
-            expected_rev = p * prob
-
-            # 1. Conversion-drop protection
-            conv_retention = (prob / anchor_prob) ** self._CONV_EXPONENT
-
-            # 2. Utilization alignment
-            #    If utilization > 0.5 (scarce/congested), encourage premium pricing (rel_change > 0).
-            #    If utilization < 0.5 (slack/idle), encourage discounting (rel_change < 0) to fill capacity.
-            rel_change = (p - current_price) / max(current_price, 1.0)
-            util_alignment = float(np.exp(self._UTIL_GAMMA * (utilization - 0.5) * rel_change))
-
-            # 3. Context reward: Gaussian peak at ctx_factor × current_price
-            dist_to_target = abs(p - target_price) / max(current_price, 1.0)
-            context_reward = float(np.exp(-4.0 * dist_to_target))
-
-            operational_score = (
-                expected_rev
-                * conv_retention
-                * util_alignment
-                * (1.0 + 0.35 * context_reward)
+        # --- Rival slots -----------------------------------------------------
+        slot = {**slot_data, "slot_price": current_price, "distance_km": distance_km}
+        if other_slots:
+            rival_now = np.array([float(s["slot_price"]) for s in other_slots])
+            rival_utilization = np.array(
+                [float(s["slot_utilization_before_booking"]) for s in other_slots]
             )
-
-            point = PriceCandidatePoint(
-                price=float(p),
-                predicted_probability=float(round(prob, 4)),
-                expected_revenue=float(round(expected_rev, 2)),
-                operational_score=float(round(operational_score, 4)),
-            )
-            curve_points.append(point)
-
-            if abs(p - current_price) < 0.01:
-                current_prob = prob
-
-            if operational_score > best_score:
-                best_score = operational_score
-                best_price = p
-                best_prob = prob
-
-        # --- Build transparent explanation ----------------------------------
-        util_pct = int(utilization * 100)
-        curr_prob_pct = round(current_prob * 100, 1)
-        best_prob_pct = round(best_prob * 100, 1)
-        diff = round(best_price - current_price, 2)
-        ctx_pct = round((ctx_factor - 1.0) * 100, 1)
-
-        if diff > 0:
-            direction_text = f"an increase of ${diff:.2f} over current price"
-        elif diff < 0:
-            direction_text = f"a discount of ${abs(diff):.2f} below current price"
         else:
-            direction_text = "maintaining current price"
-
-        # Collect which signals fired
-        is_peak = int(slot_data.get("is_peak_slot", 0))
-        weather = str(slot_data.get("weather_condition", "Clear"))
-        lead_time = float(slot_data.get("lead_time_hours", 24.0))
-
-        context_parts = []
-        if is_peak:
-            context_parts.append("peak hours (+8%)")
-        if weather in ("Stormy", "Rainy", "Foggy"):
-            context_parts.append(f"{weather.lower()} weather (+6%)")
-        if lead_time < 12.0:
-            context_parts.append(f"urgent {lead_time:.0f} h lead time (+7%)")
-        elif lead_time > 60.0:
-            context_parts.append(f"long {lead_time:.0f} h lead time (-5%)")
-        if distance_km > 30.0:
-            context_parts.append(f"long distance {distance_km:.0f} km (+4%)")
-        if utilization > 0.75:
-            context_parts.append(f"near-capacity {util_pct}% (+8%)")
-        elif utilization < 0.25:
-            context_parts.append(f"slack capacity {util_pct}% (-6%)")
-
-        context_str = (
-            f" Operational signals: {', '.join(context_parts)} -> net context adjustment {ctx_pct:+.1f}%."
-            if context_parts
-            else f" Net context adjustment: {ctx_pct:+.1f}%."
+            order_mean = current_price - float(slot_data.get("price_vs_order_mean", 0.0))
+            rival_now = np.full(2, (3 * order_mean - current_price) / 2)
+            rival_utilization = np.full(2, UNKNOWN_RIVAL_UTILIZATION)
+        rival_prices = np.maximum(
+            rival_now - (tried[:, None] - current_price) / len(rival_now), 0.01
         )
+        prices = np.column_stack([tried, rival_prices])
 
+        # --- Probabilities and scores ----------------------------------------
+        if other_slots:
+            rows = pd.DataFrame(
+                [
+                    {**item, "slot_price": price, "order_id": i}
+                    for i, price_set in enumerate(prices)
+                    for item, price in zip((slot, *other_slots), price_set)
+                ]
+            )
+            probabilities = self._predict_choice_sets(rows).reshape(prices.shape)
+        else:
+            own = self._predict_single_slot(slot, tried)
+            probabilities = np.column_stack([own, (1 - own) / 2, (1 - own) / 2])
+
+        scores = policy_score(
+            prices, probabilities, np.array([utilization, *rival_utilization]), config.capacity_weight
+        )
+        revenue = (prices * probabilities).sum(axis=1)
+        best = int(np.argmax(scores[:-1]))
+        best_price, current_probability = float(tried[best]), float(probabilities[-1, 0])
+        best_probability = float(probabilities[best, 0])
+
+        # --- Explanation -----------------------------------------------------
+        change = round(best_price - current_price, 2)
+        if abs(change) < 0.01:
+            action = f"Keep the price at ${best_price:.2f}."
+        else:
+            action = f"{'Raise' if change > 0 else 'Lower'} the price by ${abs(change):.2f} to ${best_price:.2f}."
+        reasons = ["peak slot" if int(slot_data.get("is_peak_slot", 0)) else "off-peak slot"]
+        reasons.append(f"{utilization * 100:.0f}% full before this booking")
         explanation = (
-            f"Evaluated {len(candidate_prices)} candidate prices within dynamic range "
-            f"[${anchor_floor:.2f}, ${anchor_ceiling:.2f}] anchored on current price ${current_price:.2f}. "
-            f"The policy recommends ${best_price:.2f} ({direction_text}), "
-            f"projecting an estimated selection probability of {best_prob_pct}% "
-            f"(vs {curr_prob_pct}% currently). "
-            f"Pre-booking utilization is {util_pct}%. The multi-factor score balances "
-            f"expected revenue, conversion retention, utilization alignment, and context rewards.{context_str}"
+            f"{action} Evaluated {len(options)} prices from ${lowest:.2f} to ${highest:.2f}, keeping the "
+            f"average price of the three slots unchanged. Estimated chance of being chosen: "
+            f"{best_probability * 100:.1f}% (now {current_probability * 100:.1f}%). "
+            f"Main factors: {', '.join(reasons)}."
         )
-
-        disclaimer = (
-            "Transparent decision-support policy. Does not claim unconstrained global profit optimization "
-            "as vehicle operational margins and full customer lifetime utility are simulated."
-        )
+        if nearly_full:
+            explanation += " This slot is nearly full, so its price is not reduced."
+        if not other_slots:
+            explanation += " The other two slots were not supplied, so they are assumed to be average."
+        if not within_limits:
+            explanation += f" The current price ${current_price:.2f} is outside the allowed limits."
 
         return PriceRecommendationResult(
-            recommended_price=float(round(best_price, 2)),
-            current_price=float(round(current_price, 2)),
-            current_probability=float(round(current_prob, 4)),
-            recommended_probability=float(round(best_prob, 4)),
-            evaluated_range={
-                "min_price": anchor_floor,
-                "max_price": anchor_ceiling,
-                "step_count": len(candidate_prices),
-            },
-            candidate_curve=curve_points,
+            recommended_price=round(best_price, 2),
+            current_price=round(current_price, 2),
+            current_probability=round(current_probability, 4),
+            recommended_probability=round(best_probability, 4),
+            evaluated_range={"min_price": lowest, "max_price": highest, "step_count": len(options)},
+            candidate_curve=[
+                PriceCandidatePoint(
+                    price=float(tried[k]),
+                    predicted_probability=round(float(probabilities[k, 0]), 4),
+                    expected_revenue=round(float(revenue[k]), 2),
+                    operational_score=round(float(scores[k]), 4),
+                )
+                for k in range(len(tried) - 1)
+            ],
             policy_explanation=explanation,
-            decision_support_disclaimer=disclaimer,
+            decision_support_disclaimer=(
+                "Decision support only, based on simulated customers. It does not predict real revenue "
+                "or how many customers would leave because of a price."
+            ),
+            used_full_choice_set=bool(other_slots),
         )

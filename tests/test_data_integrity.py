@@ -109,3 +109,34 @@ def test_region_slot_median_train_only_isolation(dataset):
         tr_a["price_vs_region_slot_median"],
         tr_b["price_vs_region_slot_median"],
     )
+
+
+def test_choices_follow_simulated_probabilities(dataset):
+    """
+    Slots must be chosen about as often as the simulator intended.
+    Guards against re-seeding the sampler per order, which made the middle
+    slot win ~75% of the time regardless of its probability.
+    """
+    df = dataset.sort_values(["order_id", "slot_start_hour"])
+    position = df.groupby("order_id").cumcount()
+    rates = df.groupby(position)[["slot_selected", "selection_probability_latent"]].mean()
+    gap = (rates["slot_selected"] - rates["selection_probability_latent"]).abs()
+    assert (gap < 0.02).all(), f"Choice rates do not match intended probabilities:\n{rates}"
+
+
+def test_price_is_not_a_copy_of_peak_hours(dataset):
+    """The dearest slot in an order must not always be a peak slot."""
+    dearest = dataset.loc[dataset.groupby("order_id")["slot_price"].idxmax()]
+    assert dearest["is_peak_slot"].mean() < 0.90
+
+
+def test_customers_prefer_cheaper_slots(dataset):
+    """
+    With peak status held equal, slots priced below their order average must
+    be chosen more often than slots priced above it.
+    """
+    order_mean = dataset.groupby("order_id")["slot_price"].transform("mean")
+    is_cheaper = dataset["slot_price"] < order_mean
+    rates = dataset.groupby(["is_peak_slot", is_cheaper])["slot_selected"].mean()
+    for peak in (0, 1):
+        assert rates[(peak, True)] > rates[(peak, False)] + 0.03, rates

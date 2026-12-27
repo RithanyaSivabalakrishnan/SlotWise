@@ -1,4 +1,5 @@
 import json
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -15,10 +16,51 @@ from ml.config import (
     PEAK_PREFERENCE,
     PEAK_SURCHARGE,
     PRICE_SENSITIVITY,
+    PRICE_VARIATION,
     RANDOM_SEED,
+    TEST_FRACTION,
     UTILITY_NOISE_SCALE,
+    VALIDATION_FRACTION,
     WEATHER_SURCHARGE,
 )
+
+
+def list_price(df: pd.DataFrame) -> pd.Series:
+    """The rule-based price: base price plus fixed peak and weather adjustments."""
+    off_peak_discount = (1 - df["is_peak_slot"]) * OFF_PEAK_DISCOUNT
+    return (
+        df["base_slot_price"] + df["peak_surcharge"] + df["weather_surcharge"] - off_peak_discount
+    )
+
+
+def observable_utility(
+    df: pd.DataFrame,
+    reference: Optional[pd.DataFrame] = None,
+    price_sensitivity: float = PRICE_SENSITIVITY,
+) -> pd.Series:
+    """
+    The simulated customer's appeal score for each slot, before random taste.
+    Price and lead time are standardised with the averages of reference, which must be
+    the full dataset. It defaults to df itself.
+    Evaluation also uses this to work out the best score any model could reach.
+    """
+    reference = df if reference is None else reference
+    normalized_price = (
+        (df["slot_price"] - reference["slot_price"].mean())
+        / (reference["slot_price"].std() + 1e-9)
+    )
+
+    normalized_lead_time = (
+        (df["lead_time_hours"] - reference["lead_time_hours"].mean())
+        / (reference["lead_time_hours"].std() + 1e-9)
+    )
+
+    return (
+        -price_sensitivity * normalized_price
+        - LEAD_TIME_SENSITIVITY * normalized_lead_time
+        + PEAK_PREFERENCE * df["is_peak_slot"]
+        - FAILURE_RISK_SENSITIVITY * df["estimated_failure_risk"]
+    )
 
 
 def generate_prices_and_labels() -> pd.DataFrame:
@@ -36,7 +78,6 @@ def generate_prices_and_labels() -> pd.DataFrame:
     ).fillna(0.0)
 
     peak_surcharge = df["is_peak_slot"] * PEAK_SURCHARGE
-    off_peak_discount = (1 - df["is_peak_slot"]) * OFF_PEAK_DISCOUNT
 
     bad_weather = df["weather_condition"].isin(
         ["Rainy", "Stormy", "Foggy"]
@@ -52,11 +93,14 @@ def generate_prices_and_labels() -> pd.DataFrame:
     df["peak_surcharge"] = peak_surcharge
     df["weather_surcharge"] = weather_surcharge
 
+    # Independent price change per slot, so price also varies within peak
+    # and within off-peak slots.
+    price_multiplier = rng.uniform(
+        1 - PRICE_VARIATION, 1 + PRICE_VARIATION, size=len(df)
+    )
+
     df["slot_price"] = (
-        df["base_slot_price"]
-        + peak_surcharge
-        + weather_surcharge
-        - off_peak_discount
+        list_price(df) * price_multiplier
     ).round(2)
 
     floor = df["base_shipping_cost"] * BASE_PRICE_FLOOR_MULTIPLIER
@@ -98,22 +142,7 @@ def generate_prices_and_labels() -> pd.DataFrame:
     ).clip(0.005, 0.25).round(4)
 
     # 4. Choice utility and softmax probability.
-    normalized_price = (
-        (df["slot_price"] - df["slot_price"].mean())
-        / (df["slot_price"].std() + 1e-9)
-    )
-
-    normalized_lead_time = (
-        (df["lead_time_hours"] - df["lead_time_hours"].mean())
-        / (df["lead_time_hours"].std() + 1e-9)
-    )
-
-    df["utility"] = (
-        -PRICE_SENSITIVITY * normalized_price
-        - LEAD_TIME_SENSITIVITY * normalized_lead_time
-        + PEAK_PREFERENCE * df["is_peak_slot"]
-        - FAILURE_RISK_SENSITIVITY * df["estimated_failure_risk"]
-    )
+    df["utility"] = observable_utility(df)
 
     df["utility_noise"] = rng.gumbel(
         loc=0,
@@ -134,7 +163,10 @@ def generate_prices_and_labels() -> pd.DataFrame:
         return g.sample(
             n=1,
             weights="selection_probability_latent",
-            random_state=RANDOM_SEED,
+            # Pass the shared generator, not a fixed seed. A fixed seed would
+            # give every order the same random number and always favour the
+            # middle slot. rng is seeded once, so results stay reproducible.
+            random_state=rng,
         )
 
     selected = (
@@ -210,8 +242,10 @@ def generate_prices_and_labels() -> pd.DataFrame:
 
     # Add split here based on order_date quantiles.
     df = df.sort_values("order_date").reset_index(drop=True)
-    validation_cutoff = df["order_date"].quantile(1 - 0.30)
-    test_cutoff = df["order_date"].quantile(1 - 0.15)
+    validation_cutoff = df["order_date"].quantile(
+        1 - VALIDATION_FRACTION - TEST_FRACTION
+    )
+    test_cutoff = df["order_date"].quantile(1 - TEST_FRACTION)
 
     df["split"] = "train"
     df.loc[df["order_date"] >= validation_cutoff, "split"] = "validation"
@@ -228,6 +262,7 @@ def generate_prices_and_labels() -> pd.DataFrame:
         "validation_cutoff": str(validation_cutoff),
         "test_cutoff": str(test_cutoff),
         "price_sensitivity": PRICE_SENSITIVITY,
+        "price_variation": PRICE_VARIATION,
         "lead_time_sensitivity": LEAD_TIME_SENSITIVITY,
         "peak_preference": PEAK_PREFERENCE,
         "failure_risk_sensitivity": FAILURE_RISK_SENSITIVITY,

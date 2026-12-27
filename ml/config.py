@@ -27,6 +27,9 @@ GENERATION_METADATA_FILE = DATA_PROCESSED / "generation_metadata.json"
 
 MODEL_PIPELINE_FILE = ARTIFACTS / "model_pipeline.joblib"
 MODEL_METADATA_FILE = ARTIFACTS / "model_metadata.json"
+REGION_MEDIANS_FILE = ARTIFACTS / "region_slot_medians.json"
+TUNING_FILE = ARTIFACTS / "hyperparameter_tuning.json"
+PRICING_SIMULATION_FILE = ARTIFACTS / "pricing_simulation.json"
 TEST_METRICS_FILE = ARTIFACTS / "test_metrics.json"
 FEATURE_IMPORTANCE_FILE = ARTIFACTS / "feature_importance.json"
 EVALUATION_REPORT_FILE = ARTIFACTS / "evaluation_report.md"
@@ -73,6 +76,16 @@ WITHIN_ORDER_FEATURES = [
 ]
 
 MODEL_FEATURES = RAW_MODEL_FEATURES + WITHIN_ORDER_FEATURES
+
+# The conditional logit uses only what plausibly differs between slots at checkout.
+# Order-level facts (region, category, distance) are the same for all three slots,
+# so they cannot change which one is chosen.
+CONDITIONAL_LOGIT_FEATURES = [
+    "price_vs_order_mean",
+    "is_peak_slot",
+    "lead_time_hours",
+    "slot_utilization_before_booking",
+]
 
 CATEGORICAL_FEATURES = [
     "customer_region",
@@ -122,11 +135,27 @@ MAX_LEAD_TIME_HOURS = 72
 BASE_PRICE_FLOOR_MULTIPLIER = 0.5
 BASE_PRICE_CEILING_MULTIPLIER = 2.5
 
+# A recommendation may move a price by at most 20%, the range seen in the training data.
+MAX_PRICE_CHANGE = 0.20
+
+# A slot at least this full is never made cheaper.
+NEARLY_FULL = 0.75
+
+# Chosen by ml.evaluation.simulate_pricing on training-period orders.
+CAPACITY_WEIGHT = 0.15
+
 PEAK_SURCHARGE = 25.0
 OFF_PEAK_DISCOUNT = 10.0
 WEATHER_SURCHARGE = 12.0
 
-PRICE_SENSITIVITY = 0.035
+# Each offered slot gets its own random discount or surcharge of up to 20%.
+# Without it, price and peak hours always move together, so no model could
+# tell "customers avoid high prices" apart from "customers like evenings".
+PRICE_VARIATION = 0.20
+
+# Design assumption, not measured from customers: paying 20% more than the
+# average price cancels out the appeal of a peak slot (PEAK_PREFERENCE).
+PRICE_SENSITIVITY = 1.1
 LEAD_TIME_SENSITIVITY = 0.012
 PEAK_PREFERENCE = 0.45
 FAILURE_RISK_SENSITIVITY = 1.20
