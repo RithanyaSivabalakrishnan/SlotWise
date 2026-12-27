@@ -2,6 +2,8 @@
 
 [![Tests](https://github.com/RithanyaSivabalakrishnan/SlotWise/actions/workflows/tests.yml/badge.svg)](https://github.com/RithanyaSivabalakrishnan/SlotWise/actions/workflows/tests.yml)
 
+**[Try the live demo](https://slot-wise-coral.vercel.app/)** · [API documentation](https://slot-wise-coral.vercel.app/docs)
+
 SlotWise predicts which delivery slot a customer will choose, then suggests prices that steer demand away from busy slots. It covers the full path from data generation to a tested API and dashboard.
 
 Built by **Rithanya Sivabalakrishnan** and **Dhivyadharshini S** for a Semester 5 Machine Learning Lab.
@@ -129,7 +131,7 @@ python -m ml.evaluation.simulate_pricing
 
 ## Deploy on Vercel
 
-The repository is ready to import as a Vercel project. No environment variables are needed.
+The live demo runs on Vercel, which redeploys it on every merge to `main`. No environment variables are needed.
 
 - `requirements.txt` holds only the packages the API needs, about 270 MB installed. Vercel allows 500 MB.
 - `app.py` is where Vercel looks for the app. It only imports `api/app.py`. Do not add a `pyproject.toml`, because Vercel would then ignore `requirements.txt`.
