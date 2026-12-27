@@ -2,18 +2,20 @@
 Integration and validation tests for FastAPI endpoints.
 """
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 
-from api.app import app
+from api.app import app, ml_state
 from ml.config import FINAL_DATASET_FILE, MODEL_FEATURES
-from tests.client_adapter import LocalSyncClient
 
 
 @pytest.fixture(scope="module")
 def client():
     """Create test client with active lifespan context."""
-    with LocalSyncClient(app) as test_client:
+    with TestClient(app) as test_client:
         yield test_client
 
 
@@ -233,3 +235,28 @@ def test_presets_end_to_end(client):
         assert res_r.status_code == 200, f"Preset {name} recommendation failed: {res_r.text}"
         assert res_r.json()["recommended_price"] > 0
 
+
+def test_health_fails_when_model_is_missing(monkeypatch):
+    """A service without its model must not report ok."""
+    monkeypatch.setitem(ml_state, "pipeline", None)
+    monkeypatch.setitem(ml_state, "recommender", None)
+    monkeypatch.setattr("api.app.MODEL_PIPELINE_FILE", Path("missing.joblib"))
+    assert TestClient(app).get("/health").status_code == 503
+
+
+def test_unexpected_errors_are_not_shown_to_callers(monkeypatch, valid_slot_payload):
+    """Callers get a general message; the details stay in the server log."""
+    class BrokenModel:
+        def predict_proba(self, rows):
+            raise RuntimeError("secret path /srv/model.joblib")
+
+    monkeypatch.setitem(ml_state, "pipeline", BrokenModel())
+    resp = TestClient(app, raise_server_exceptions=False).post("/v1/predict-slot", json=valid_slot_payload)
+    assert resp.status_code == 500
+    assert "secret" not in resp.text
+
+
+def test_other_websites_cannot_read_the_api(client):
+    """The dashboard is served by the API itself, so no other site needs access."""
+    resp = client.get("/v1/model-info", headers={"Origin": "https://example.com"})
+    assert "access-control-allow-origin" not in resp.headers

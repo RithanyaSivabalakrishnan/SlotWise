@@ -14,7 +14,6 @@ from typing import Any, Dict
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -106,13 +105,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+@app.exception_handler(Exception)
+def handle_unexpected_error(request: Request, error: Exception):
+    """Log the full error on the server, but never show it to the caller."""
+    logger.error("Unexpected error on %s", request.url.path, exc_info=error)
+    return JSONResponse(status_code=500, content={"detail": "Something went wrong on the server."})
+
 
 static_dir = Path(__file__).resolve().parent / "static"
 if static_dir.exists():
@@ -120,8 +119,14 @@ if static_dir.exists():
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
-async def health_check():
-    """System health and availability endpoint."""
+def health_check():
+    """Report ok only when the model is loaded, because nothing useful works without it."""
+    ensure_artifacts_loaded()
+    if ml_state["recommender"] is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model is not loaded.",
+        )
     return HealthResponse(
         status="ok",
         service="SlotWise Dynamic Pricing API",
@@ -130,13 +135,13 @@ async def health_check():
 
 
 @app.get("/v1/model-info", response_model=ModelInfoResponse, tags=["Model"])
-async def get_model_info():
+def get_model_info():
     """Retrieve active model architecture, metadata, and held-out test metrics."""
     ensure_artifacts_loaded()
     if ml_state["pipeline"] is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Model artifact is not loaded. Train the model first via 'python -m ml.training.train'.",
+            detail="Model is not loaded.",
         )
 
     # Dynamic reload from disk so metrics updates in test_metrics.json are immediately reflected
@@ -173,7 +178,7 @@ async def get_model_info():
 
 
 @app.get("/v1/test-metrics", tags=["Model"])
-async def get_test_metrics():
+def get_test_metrics():
     """Retrieve raw held-out test evaluation metrics directly from test_metrics.json."""
     if TEST_METRICS_FILE.exists():
         try:
@@ -187,7 +192,7 @@ async def get_test_metrics():
 
 
 @app.get("/v1/experimentation-data", tags=["Model"])
-async def get_experimentation_data():
+def get_experimentation_data():
     """
     Results shown on the dashboard: the XGBoost tuning trials and the
     simulated comparison of pricing policies.
@@ -222,7 +227,7 @@ async def get_experimentation_data():
 
 
 @app.post("/v1/predict-slot", response_model=SlotPredictionResponse, tags=["Prediction"])
-async def predict_slot(request: SlotPredictionRequest):
+def predict_slot(request: SlotPredictionRequest):
     """
     Predict the probability that a customer chooses this specific candidate delivery slot.
     Returns estimated probability p_booked between 0.0 and 1.0.
@@ -234,29 +239,17 @@ async def predict_slot(request: SlotPredictionRequest):
             detail="Model inference pipeline is not loaded.",
         )
 
-    try:
-        features_dict = request.to_model_features()
-        df_input = pd.DataFrame([features_dict])[MODEL_FEATURES]
-        probabilities = ml_state["pipeline"].predict_proba(df_input)[:, 1]
-        p_booked = round(float(probabilities[0]), 4)
-
-        model_version = ml_state["metadata"].get("model_version", "unknown")
-
-        return SlotPredictionResponse(
-            p_booked=p_booked,
-            model_version=model_version,
-            disclaimer="Estimated selection probability based on semi-synthetic choice model for decision support.",
-        )
-    except Exception as e:
-        logger.error(f"Inference error in predict_slot: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Inference computation error: {str(e)}",
-        )
+    df_input = pd.DataFrame([request.to_model_features()])[MODEL_FEATURES]
+    p_booked = round(float(ml_state["pipeline"].predict_proba(df_input)[0, 1]), 4)
+    return SlotPredictionResponse(
+        p_booked=p_booked,
+        model_version=ml_state["metadata"].get("model_version", "unknown"),
+        disclaimer="Estimated selection probability based on semi-synthetic choice model for decision support.",
+    )
 
 
 @app.post("/v1/predict-choice", response_model=ChoiceSetResponse, tags=["Prediction"])
-async def predict_choice(request: ChoiceSetRequest):
+def predict_choice(request: ChoiceSetRequest):
     """
     Predict which of the three offered slots a customer will choose.
     Probabilities add up to 1, because exactly one slot is chosen.
@@ -280,7 +273,7 @@ async def predict_choice(request: ChoiceSetRequest):
 
 
 @app.post("/v1/recommend-price", response_model=PriceRecommendationResponse, tags=["Pricing"])
-async def recommend_price(request: PriceRecommendationRequest):
+def recommend_price(request: PriceRecommendationRequest):
     """
     Recommend a transparent dynamic slot price by evaluating candidate prices across a bounded range.
     Balances expected shipping revenue with pre-booking slot utilization.
@@ -325,17 +318,11 @@ async def recommend_price(request: PriceRecommendationRequest):
             model_version=model_version,
         )
     except ValueError as ve:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(ve))
-    except Exception as e:
-        logger.error(f"Pricing recommendation error: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Pricing recommendation calculation error: {str(e)}",
-        )
+        raise HTTPException(status_code=422, detail=str(ve))
 
 
 @app.post("/v1/recommend-order-prices", response_model=OrderPricesResponse, tags=["Pricing"])
-async def recommend_order_prices(request: ChoiceSetRequest):
+def recommend_order_prices(request: ChoiceSetRequest):
     """
     Recommend prices for all three slots of an order together.
     The average price stays the same (to the cent) unless a current price breaks the limits.
@@ -375,7 +362,7 @@ async def recommend_order_prices(request: ChoiceSetRequest):
 
 # Dashboard HTML Endpoint
 @app.get("/", response_class=HTMLResponse, tags=["Dashboard"])
-async def get_dashboard():
+def get_dashboard():
     """Render the SlotWise Operations Dashboard."""
     dashboard_file = Path(__file__).resolve().parent / "static" / "index.html"
     if dashboard_file.exists():
